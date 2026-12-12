@@ -11,4 +11,5 @@
 4. Commit y push a `origin/main`.
 
 ## Siguiente Paso Exacto
-- Repositorio completamente sincronizado y `compass update` disponible en el CLI.
+- Repositorio sincronizado y `compass update` disponible en el CLI.
+- **Hoja de ruta futura (v1.3+)**: Añadir soporte para ODD + RDD proporcional al riesgo compatible con `docs/brain/` y `compass check`, tomando como referencia la implementación ya publicada en `https://github.com/Carloscg02/compass-factory.git` (`src/compass_factory/workflows/compass-odd.yaml`, `src/compass_factory/workflows/odd.yaml`, `src/compass_factory/core/risk_gate.py`).

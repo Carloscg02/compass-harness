@@ -39,6 +39,9 @@
 - [x] **Paso 7 (`07-auditor-subagent`)**: Puerta de Auditoría Independiente en Flujo SDD con contexto limpio y modelo rápido ([Spec](../../specs/07-auditor-subagent/spec.md)).
 - [x] **Paso 8 (`08-compass-update`)**: Subcomando `compass update` para sincronización determinista de arneses existentes ([Spec](../../specs/08-compass-update/spec.md)).
 
+### 4b. Hoja de Ruta v1.3+ (Futuro — Pendiente)
+- [ ] **Futuro (v1.3+): Soporte ODD + RDD (Organic-Driven Development + Receipt-Driven Development)** — Incorporar un carril/perfil ligero ODD + RDD proporcional al riesgo (compatible con la memoria `docs/brain/` y `compass check`) inspirado en el flujo ya implementado y verificado en [compass-factory](https://github.com/Carloscg02/compass-factory.git) (referencia: `src/compass_factory/workflows/{odd,compass-odd,odd-no-rdd}.yaml`, `src/compass_factory/core/risk_gate.py`, `src/compass_factory/core/workflows.py` y `src/compass_factory/core/orchestrator.py`).
+
 ---
 
 ## 5. Guías de Aprendizaje Generadas (`guides/`)

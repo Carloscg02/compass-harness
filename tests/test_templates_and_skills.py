@@ -280,6 +280,7 @@ def test_mentor_guide_skill_injects_domain() -> None:
     assert custom_domain in mentor_md
     assert "guides/" in mentor_md
     assert "Ingenieria de Software" in mentor_md or "Software Engineering" in mentor_md
+    assert "Discovery Gate" in mentor_md or "Entrevista Previa" in mentor_md
 
 
 def test_core_package_reexports_renderer_symbols() -> None:
