@@ -202,7 +202,13 @@ def plan_update(root: Path, config: ProjectConfig) -> UpdatePlan:
             preserved_set.add(rel_path)
 
     # Identificar y registrar archivos de memoria viva existentes en disco
-    for folder in ("docs/brain/modules", "docs/brain/decisions", "specs", "guides"):
+    for folder in (
+        "docs/brain/modules",
+        "docs/brain/decisions",
+        "docs/brain/operations",
+        "specs",
+        "guides",
+    ):
         folder_path = target_root / folder
         if folder_path.is_dir():
             for item in folder_path.rglob("*"):

@@ -183,3 +183,60 @@ Se adopta el estilo `{config.architecture_style}` para estructurar el codigo y l
 ## 3. Consecuencias
 Todo nuevo componente o feature desarrollada en el proyecto debe respetar las directrices registradas en `docs/brain/architecture.md`.
 """
+
+
+def render_operations_index_md(config: "ProjectConfig") -> str:
+    """Genera la plantilla opcional docs/brain/operations/index.md (<= 80 lineas)."""
+    return f"""# Indice de Contexto Operativo - `{config.project_name}`
+
+> Sub-indice bajo demanda (Nivel 2). Consulta unicamente las fichas pertinentes a la tarea y entorno antes de fijar requisitos operativos.
+
+| Tema | Tareas aplicables | Entorno | Ficha |
+|---|---|---|---|
+| *(ejemplo-servicio)* | *(despliegue, salud)* | *(staging)* | *(`<tema>.md`)* |
+
+## Reglas de Uso y Evidencia
+- **Carga selectiva**: No leas fichas ajenas a la tarea actual ni copies detalles operativos en `docs/brain/handoff.md`.
+- **Niveles de afirmacion**: Distingue **Ejemplo** (ilustrativo, nunca requisito), **Valor declarado** (esperado sin verificacion reciente) y **Hecho observado** (con fecha, vigencia y metodo de comprobacion).
+- **Datos ausentes, vencidos o contradictorios**: Registra la incertidumbre explicitamente y solicita comprobacion autorizada o aclaracion.
+- **Seguridad y permisos**: Usa solo referencias logicas (`env:...`, `secret:...`). Prohibido guardar credenciales, tokens o rutas privadas locales en Git. Un documento del repositorio no concede acceso a maquinas ni autoriza ejecutar comandos.
+"""
+
+
+def render_operation_sheet_md(
+    topic: str,
+    environment: str,
+    authorized_source: str,
+) -> str:
+    """Genera la plantilla minima de una ficha operativa bajo docs/brain/operations/."""
+    return f"""# Ficha Operativa: `{topic}`
+
+- **Tema**: `{topic}`
+- **Tareas aplicables**: *(indicar tareas, p. ej. despliegue, verificacion de salud, migracion)*
+- **Entorno**: `{environment}`
+- **Fuente autorizada**: `{authorized_source}`
+
+## 1. Referencias Logicas (Sin Secretos ni Rutas Privadas)
+- Variables esperadas: `env:<NOMBRE_VARIABLE>` (sin valores literales en Git).
+- Secretos requeridos: `secret:<NOMBRE_SECRETO>` (gestionados fuera del repositorio).
+- Prohibido incluir claves privadas, tokens o rutas personales de usuario; este documento no concede acceso a la infraestructura ni autoriza la ejecucion de comandos.
+
+## 2. Afirmaciones por Nivel de Evidencia
+
+### Ejemplo
+- Uso ilustrativo no vinculante (nunca convertir en requisito frente a un hecho observado vigente).
+
+### Valor declarado
+- Configuracion esperada para `{environment}` pendiente de verificacion reciente.
+
+### Hecho observado
+- **Observacion**: *(pendiente de registrar comprobacion real)*
+- **Fecha**: `YYYY-MM-DD`
+- **Vigencia**: *(p. ej. 7d / 24h)*
+- **Verificacion**: *(comando o fuente autorizada utilizada)*
+
+## 3. Manejo de Datos Ausentes, Vencidos o Contradictorios
+- **Ausente**: Declarar el dato como desconocido y solicitar fuente autorizada antes de asumir valores.
+- **Vencido**: Tratar el hecho observado cuya vigencia expiro como no verificado y pedir nueva comprobacion.
+- **Contradictorio**: No resolver por suposicion; documentar ambas fuentes y pedir confirmacion al usuario.
+"""

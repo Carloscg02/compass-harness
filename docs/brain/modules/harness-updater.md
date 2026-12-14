@@ -8,7 +8,7 @@
 Este módulo implementa la capacidad de sincronizar y actualizar la infraestructura de Compass Harness en proyectos que ya fueron inicializados:
 - Extrae y reconstruye la configuración (`ProjectConfig`) de forma determinista leyendo `.compass/config.json` o analizando `docs/brain/index.md`, `architecture.md` y directorios de asistentes.
 - Actualiza atómicamente los activos de infraestructura (*Stateless*: `.compass/skills/*`, router `AGENTS.md`, `CLAUDE.md` y symlinks).
-- **Garantiza la inmutabilidad absoluta** de los archivos de memoria viva (*Stateful*: `docs/brain/modules/*.md`, `handoff.md`, `decisions/`, `architecture.md`, `specs/`, etc.).
+- **Garantiza la inmutabilidad absoluta** de los archivos de memoria viva (*Stateful*: `docs/brain/modules/*.md`, `handoff.md`, `decisions/`, `operations/`, `architecture.md`, `design.md`, `specs/`, `guides/`).
 - Proporciona el comando de consola `compass update` con modos `--preview`, `--apply` y `--force`.
 
 ---

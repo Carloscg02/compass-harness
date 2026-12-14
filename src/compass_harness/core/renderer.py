@@ -9,6 +9,8 @@ from compass_harness.templates.brain_assets import (
     render_decisions_index_md,
     render_handoff_md,
     render_initial_adr_md,
+    render_operation_sheet_md,
+    render_operations_index_md,
 )
 from compass_harness.templates.compass_skills_assets import (
     render_mentor_guide_skill,
@@ -57,3 +59,11 @@ def render_project_bundle(config: ProjectConfig) -> dict[str, str]:
         ".compass/skills/ui-design/SKILL.md": render_ui_design_skill(config),
     }
     return bundle
+
+
+__all__ = [
+    "ProjectConfig",
+    "render_operation_sheet_md",
+    "render_operations_index_md",
+    "render_project_bundle",
+]

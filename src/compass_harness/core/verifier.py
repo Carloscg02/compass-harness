@@ -15,15 +15,33 @@ REQUIRED_BRAIN_FILES: tuple[str, ...] = (
 AGENTS_MAX_LINES = 99
 HANDOFF_MAX_LINES = 30
 DESIGN_MAX_LINES = 80
+OPERATIONS_INDEX_MAX_LINES = 80
 ASSISTANT_SKILL_DIRS: tuple[str, ...] = (
     ".agents/skills",
     ".claude/skills",
     ".cursor/skills",
 )
-TASK_HEADER_PATTERN = re.compile(r"^-\s*\[([ xX])\]\s*(.*)$")
+TASK_HEADER_PATTERN = re.compile(r"^(?:[-*]|#{1,6})\s*\[([ xX])\]\s*(.*)$")
+UNPARSED_CLOSED_TASK_PATTERN = re.compile(r"^(?:(?:\d+[.)]|#{7,}|\+)\s*)?\[([xX])\]\s*(.*)$")
+CODE_FENCE_OPEN_PATTERN = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 OBSERVED_PROOF_HEADER_PATTERN = re.compile(
     r"^\s*(?:-\s*)?(?:\*{0,2}|#{1,6}\s*)(?:Prueba Observada|Observed Proof)\*{0,2}\s*:",
     re.IGNORECASE,
+)
+MARKDOWN_LINK_PATTERN = re.compile(r"(?<!!)\[[^\]]+\]\(([^)]+)\)")
+INLINE_CODE_SPAN_PATTERN = re.compile(r"`[^`]*`")
+OPS_PRIVATE_KEY_PATTERN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+OPS_KNOWN_TOKEN_PATTERN = re.compile(
+    r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})\b"
+)
+OPS_CREDENTIAL_PATTERN = re.compile(
+    r"(?im)\b(?:password|passwd|api_key|apikey|token|bearer)\b\s*[:=]\s*[\"']?(?!<|\$\{|\$\(|env:|secret:|vault:|placeholder|example|ejemplo|none|n/a|pendiente|\*)([^\s\"'`]{6,})"
+)
+OPS_SECRET_ASSIGN_PATTERN = re.compile(
+    r"(?im)\bsecret\b(?:\s*=\s*|\s*:\s+|\s*:\s*[\"'])[\"']?(?!<|\$\{|\$\(|env:|secret:|vault:|placeholder|example|ejemplo|none|n/a|pendiente|\*)([^\s\"'`]{6,})"
+)
+OPS_PRIVATE_PATH_PATTERN = re.compile(
+    r"(?:/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|C:\\Users\\[A-Za-z0-9._-]+\\)"
 )
 
 
@@ -63,6 +81,7 @@ class HarnessReport:
     issues: tuple[CheckIssue, ...] = ()
     has_design_contract: bool = False
     has_agent_eyes: bool = False
+    has_operations_context: bool = False
 
     @property
     def passed(self) -> bool:
@@ -70,43 +89,118 @@ class HarnessReport:
         return self.is_installed and len(self.issues) == 0
 
 
-def _parse_tasks_file(content: str) -> list[tuple[bool, str, list[str]]]:
-    """Parsea el contenido de tasks.md retornando lista de (completada, titulo, lineas_cuerpo)."""
-    tasks: list[tuple[bool, str, list[str]]] = []
-    current_task: Optional[tuple[bool, str, list[str]]] = None
+def _open_fence_marker(line: str) -> Optional[tuple[str, int]]:
+    """Detecta la apertura de una valla de codigo cercada (``` o ~~~) y retorna (char, len)."""
+    match = CODE_FENCE_OPEN_PATTERN.match(line)
+    if not match:
+        return None
+    fence = match.group(1)
+    info_string = match.group(2)
+    # CommonMark: una valla de backticks no puede contener backticks en su info string.
+    if fence[0] == "`" and "`" in info_string:
+        return None
+    return (fence[0], len(fence))
 
-    for line in content.splitlines():
-        match = TASK_HEADER_PATTERN.match(line.strip())
-        if match:
+
+def _is_fence_close(line: str, fence_char: str, fence_len: int) -> bool:
+    """Determina si una linea cierra la valla de codigo activa."""
+    return bool(re.match(rf"^\s*{re.escape(fence_char)}{{{fence_len},}}\s*$", line))
+
+
+def _parse_tasks_with_diagnostics(
+    content: str,
+) -> tuple[list[tuple[bool, str, list[tuple[str, bool]]]], list[tuple[int, str]]]:
+    """Parsea tasks.md excluyendo cercas de codigo y reportando marcas [x] no soportadas."""
+    tasks: list[tuple[bool, str, list[tuple[str, bool]]]] = []
+    unparsed_markers: list[tuple[int, str]] = []
+    current_task: Optional[tuple[bool, str, list[tuple[str, bool]]]] = None
+    active_fence: Optional[tuple[str, int]] = None
+
+    for line_no, line in enumerate(content.splitlines(), start=1):
+        if active_fence is not None:
+            fence_char, fence_len = active_fence
+            if current_task is not None:
+                current_task[2].append((line, True))
+            if _is_fence_close(line, fence_char, fence_len):
+                active_fence = None
+            continue
+
+        opened_fence = _open_fence_marker(line)
+        if opened_fence is not None:
+            active_fence = opened_fence
+            if current_task is not None:
+                current_task[2].append((line, True))
+            continue
+
+        stripped = line.strip()
+        task_match = TASK_HEADER_PATTERN.match(stripped)
+        if task_match:
             if current_task is not None:
                 tasks.append(current_task)
-            is_done = match.group(1).lower() == "x"
-            title = match.group(2).strip()
+            is_done = task_match.group(1).lower() == "x"
+            title = task_match.group(2).strip()
             current_task = (is_done, title, [])
+        elif UNPARSED_CLOSED_TASK_PATTERN.match(stripped):
+            unparsed_markers.append((line_no, stripped))
         elif current_task is not None:
-            current_task[2].append(line)
+            current_task[2].append((line, False))
 
     if current_task is not None:
         tasks.append(current_task)
 
-    return tasks
+    return tasks, unparsed_markers
 
 
-def _has_valid_observed_proof(body_lines: list[str]) -> bool:
-    """Determina si las lineas del cuerpo de una tarea contienen evidencia de prueba observada valida."""
+def _parse_tasks_file(content: str) -> list[tuple[bool, str, list[str]]]:
+    """Parsea el contenido de tasks.md retornando lista de (completada, titulo, lineas_cuerpo)."""
+    tasks_with_meta, _ = _parse_tasks_with_diagnostics(content)
+    return [
+        (is_done, title, [line for line, _ in body_entries])
+        for is_done, title, body_entries in tasks_with_meta
+    ]
+
+
+def _strip_fence_delimiters(lines: list[str]) -> list[str]:
+    """Elimina las lineas delimitadoras de apertura/cierre de cercas conservando su contenido."""
+    filtered: list[str] = []
+    active_fence: Optional[tuple[str, int]] = None
+    for line in lines:
+        if active_fence is not None:
+            if _is_fence_close(line, active_fence[0], active_fence[1]):
+                active_fence = None
+                continue
+            filtered.append(line)
+            continue
+
+        opened = _open_fence_marker(line)
+        if opened is not None:
+            active_fence = opened
+            continue
+        filtered.append(line)
+    return filtered
+
+
+def _has_valid_observed_proof(body_entries: list[tuple[str, bool]] | list[str]) -> bool:
+    """Determina si el cuerpo de una tarea contiene evidencia de prueba observada valida."""
+    entries: list[tuple[str, bool]] = [
+        entry if isinstance(entry, tuple) else (entry, False)
+        for entry in body_entries
+    ]
+
     found_idx = -1
-    for i, line in enumerate(body_lines):
-        if OBSERVED_PROOF_HEADER_PATTERN.match(line):
+    for i, (line, in_fence) in enumerate(entries):
+        if not in_fence and OBSERVED_PROOF_HEADER_PATTERN.match(line):
             found_idx = i
             break
 
     if found_idx == -1:
         return False
 
-    proof_lines = body_lines[found_idx:]
+    proof_lines = [line for line, _ in entries[found_idx:]]
     first_line_rest = proof_lines[0].split(":", 1)[1] if ":" in proof_lines[0] else ""
-    all_content = "\n".join([first_line_rest] + proof_lines[1:])
-    cleaned = all_content.strip(" \t\r\n*:_")
+    following_lines = _strip_fence_delimiters(proof_lines[1:])
+    all_content = "\n".join([first_line_rest] + following_lines)
+    cleaned = all_content.strip(" \t\r\n*:_`~")
 
     if not cleaned:
         return False
@@ -120,6 +214,207 @@ def _has_valid_observed_proof(body_lines: list[str]) -> bool:
         return False
 
     return True
+
+
+def _iter_non_fenced_lines(content: str) -> list[str]:
+    """Devuelve unicamente las lineas fuera de bloques de codigo cercados."""
+    result: list[str] = []
+    active_fence: Optional[tuple[str, int]] = None
+    for line in content.splitlines():
+        if active_fence is not None:
+            if _is_fence_close(line, active_fence[0], active_fence[1]):
+                active_fence = None
+            continue
+        opened = _open_fence_marker(line)
+        if opened is not None:
+            active_fence = opened
+            continue
+        result.append(line)
+    return result
+
+
+def _extract_markdown_links_outside_fences(content: str) -> list[str]:
+    """Extrae destinos de enlaces Markdown fuera de cercas de codigo y codigo inline."""
+    targets: list[str] = []
+    for line in _iter_non_fenced_lines(content):
+        sanitized = INLINE_CODE_SPAN_PATTERN.sub("", line)
+        targets.extend(MARKDOWN_LINK_PATTERN.findall(sanitized))
+    return targets
+
+
+def _validate_ops_sheet_format(rel_path: str, content: str) -> list[CheckIssue]:
+    """Valida los campos minimos obligatorios de una ficha operativa."""
+    body_low = "\n".join(_iter_non_fenced_lines(content)).lower()
+    missing: list[str] = []
+
+    if "entorno" not in body_low and "environment" not in body_low:
+        missing.append("entorno/environment")
+    if "fuente autorizada" not in body_low and "authorized source" not in body_low:
+        missing.append("fuente autorizada/authorized source")
+    if not any(
+        tag in body_low
+        for tag in ("ejemplo", "example", "declarado", "declared", "observado", "observed")
+    ):
+        missing.append("clasificacion (ejemplo/declarado/observado)")
+
+    has_observation = any(
+        marker in body_low
+        for marker in (
+            "hecho observado",
+            "observado:",
+            "observed:",
+            "**observado**",
+            "**observed**",
+            "observed fact",
+            "### observado",
+            "### observed",
+        )
+    )
+    if has_observation:
+        if "fecha" not in body_low and "date" not in body_low:
+            missing.append("fecha/date para hecho observado")
+        if "vigencia" not in body_low and "ttl" not in body_low and "validity" not in body_low:
+            missing.append("vigencia/ttl para hecho observado")
+
+    if not missing:
+        return []
+
+    return [
+        CheckIssue(
+            code="INVALID_OPS_SHEET",
+            path=rel_path,
+            message=f"Ficha operativa incompleta; falta: {', '.join(missing)}.",
+        )
+    ]
+
+
+def _scan_ops_secrets_and_paths(rel_path: str, content: str) -> list[CheckIssue]:
+    """Escanea offline credenciales literales, claves privadas, tokens y rutas privadas."""
+    reasons: list[str] = []
+    if OPS_PRIVATE_KEY_PATTERN.search(content):
+        reasons.append("bloque de clave privada")
+    if OPS_KNOWN_TOKEN_PATTERN.search(content):
+        reasons.append("token de servicio reconocible")
+    if OPS_CREDENTIAL_PATTERN.search(content) or OPS_SECRET_ASSIGN_PATTERN.search(content):
+        reasons.append("credencial literal sin placeholder logico")
+    if OPS_PRIVATE_PATH_PATTERN.search(content):
+        reasons.append("ruta privada de home de usuario")
+
+    if not reasons:
+        return []
+
+    return [
+        CheckIssue(
+            code="OPS_SECRET_OR_PRIVATE_PATH",
+            path=rel_path,
+            message=f"Contenido sensible o no portable detectado ({', '.join(reasons)}). Usa referencias logicas (env:/secret:).",
+        )
+    ]
+
+
+def _verify_operations_context(
+    root_path: Path, index_content: Optional[str]
+) -> tuple[bool, list[CheckIssue]]:
+    """Valida de forma determinista y offline el contrato opcional docs/brain/operations/."""
+    ops_dir = root_path / "docs" / "brain" / "operations"
+    if not ops_dir.is_dir():
+        return False, []
+
+    ops_index = ops_dir / "index.md"
+    ops_sheets = sorted(p for p in ops_dir.rglob("*.md") if p != ops_index)
+    if not ops_index.is_file() and not ops_sheets:
+        return False, []
+
+    issues: list[CheckIssue] = []
+
+    # 1. Aislamiento O(1) en docs/brain/index.md
+    if index_content is not None:
+        ops_lines = [line for line in index_content.splitlines() if "operations/" in line]
+        if len(ops_lines) > 1:
+            issues.append(
+                CheckIssue(
+                    code="OPS_INDEX_BLOAT",
+                    path="docs/brain/index.md",
+                    message=(
+                        f"docs/brain/index.md contiene {len(ops_lines)} referencias a operations/; "
+                        "debe mantener aislamiento O(1) enlazando unicamente a operations/index.md."
+                    ),
+                )
+            )
+        elif "operations/index.md" not in index_content:
+            issues.append(
+                CheckIssue(
+                    code="OPS_INDEX_UNLINKED",
+                    path="docs/brain/index.md",
+                    message="docs/brain/index.md debe enlazar al sub-indice operations/index.md.",
+                )
+            )
+
+    # 2. Validacion de docs/brain/operations/index.md (presupuesto y enlaces)
+    files_to_scan: list[Path] = []
+    if not ops_index.is_file():
+        issues.append(
+            CheckIssue(
+                code="OPS_INDEX_UNLINKED",
+                path="docs/brain/operations/index.md",
+                message="Existen fichas en docs/brain/operations/ pero falta docs/brain/operations/index.md.",
+            )
+        )
+    else:
+        files_to_scan.append(ops_index)
+        ops_index_content = ops_index.read_text(encoding="utf-8")
+        ops_index_lines = ops_index_content.splitlines()
+        if len(ops_index_lines) > OPERATIONS_INDEX_MAX_LINES:
+            issues.append(
+                CheckIssue(
+                    code="BUDGET_EXCEEDED",
+                    path="docs/brain/operations/index.md",
+                    message=(
+                        f"docs/brain/operations/index.md excede el presupuesto maximo de "
+                        f"{OPERATIONS_INDEX_MAX_LINES} lineas ({len(ops_index_lines)} lineas)."
+                    ),
+                )
+            )
+
+        for raw_target in _extract_markdown_links_outside_fences(ops_index_content):
+            stripped = raw_target.strip()
+            if not stripped:
+                continue
+            target_token = stripped.split()[0].strip("<>")
+            low_target = target_token.lower()
+            if (
+                low_target.startswith("http://")
+                or low_target.startswith("https://")
+                or low_target.startswith("mailto:")
+                or target_token.startswith("#")
+            ):
+                continue
+            clean_target = target_token.split("#", 1)[0].split("?", 1)[0].strip()
+            if clean_target.lower().endswith(".md"):
+                resolved = (ops_index.parent / clean_target).resolve()
+                if not resolved.is_file():
+                    issues.append(
+                        CheckIssue(
+                            code="BROKEN_OPS_LINK",
+                            path="docs/brain/operations/index.md",
+                            message=f"Enlace operativo roto en operations/index.md: '{clean_target}' no existe.",
+                        )
+                    )
+
+    # 3. Validacion de formato de fichas operativas
+    for sheet in ops_sheets:
+        files_to_scan.append(sheet)
+        rel_sheet = sheet.relative_to(root_path).as_posix()
+        sheet_content = sheet.read_text(encoding="utf-8")
+        issues.extend(_validate_ops_sheet_format(rel_sheet, sheet_content))
+
+    # 4. Escaneo offline de secretos y rutas privadas
+    for doc_path in files_to_scan:
+        rel_doc = doc_path.relative_to(root_path).as_posix()
+        doc_content = doc_path.read_text(encoding="utf-8")
+        issues.extend(_scan_ops_secrets_and_paths(rel_doc, doc_content))
+
+    return True, issues
 
 
 def verify_harness(root: Path) -> HarnessReport:
@@ -210,6 +505,7 @@ def verify_harness(root: Path) -> HarnessReport:
 
     # 3. Aislamiento O(1) de decisiones tecnicas en docs/brain/index.md
     index_file = root_path / "docs/brain/index.md"
+    index_content: Optional[str] = None
     if index_file.is_file():
         index_content = index_file.read_text(encoding="utf-8")
         index_lines = index_content.splitlines()
@@ -233,6 +529,10 @@ def verify_harness(root: Path) -> HarnessReport:
                     ),
                 )
             )
+
+    # 3.1 Contexto operativo bajo demanda (docs/brain/operations/)
+    has_operations_context, ops_issues = _verify_operations_context(root_path, index_content)
+    issues.extend(ops_issues)
 
     # 4. Inspeccion de Skills y Enlaces Simbolicos
     installed_skills: list[str] = []
@@ -280,13 +580,25 @@ def verify_harness(root: Path) -> HarnessReport:
 
                 if has_tasks_md:
                     tasks_content = tasks_file.read_text(encoding="utf-8")
-                    parsed_tasks = _parse_tasks_file(tasks_content)
+                    parsed_tasks, unparsed_markers = _parse_tasks_with_diagnostics(tasks_content)
                     total_tasks = len(parsed_tasks)
 
-                    for is_done, title, body_lines in parsed_tasks:
+                    for line_no, raw_line in unparsed_markers:
+                        issues.append(
+                            CheckIssue(
+                                code="UNPARSED_TASK_MARKER",
+                                path=f"specs/{spec_id}/tasks.md",
+                                message=(
+                                    f"Linea {line_no}: marca de cierre de tarea no reconocida ('{raw_line}'). "
+                                    "Usa '- [x] Titulo de tarea' o '### [x] Titulo de tarea'."
+                                ),
+                            )
+                        )
+
+                    for is_done, title, body_entries in parsed_tasks:
                         if is_done:
                             completed_tasks += 1
-                            if not _has_valid_observed_proof(body_lines):
+                            if not _has_valid_observed_proof(body_entries):
                                 tasks_missing_proof.append(title)
                                 issues.append(
                                     CheckIssue(
@@ -322,4 +634,5 @@ def verify_harness(root: Path) -> HarnessReport:
         issues=tuple(issues),
         has_design_contract=has_design_contract,
         has_agent_eyes=has_agent_eyes,
+        has_operations_context=has_operations_context,
     )

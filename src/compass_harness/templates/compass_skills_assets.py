@@ -37,6 +37,8 @@ Guia al agente en la negociacion arquitectonica y estructuracion inicial para `{
 - **Consolidacion de Contratos UI y Archivos Legacy en Brownfield**:
   - Si existe un `DESIGN.md` en la raiz del proyecto, sintetiza sus tokens, tipografia y reglas en `docs/brain/design.md` (`<= 80` lineas) durante el onboarding para que el contrato UI quede activo en el Cerebro.
   - Si existen archivos de arneses antiguos (`agents.md` en minusculas, `SDD-WoW.md`, `.agent/`), advierte al usuario y consolida su conocimiento util en el nuevo Cerebro para no dejar dos routers contradictorios (`AGENTS.md` vs `agents.md`).
+- **Contexto Operativo Bajo Demanda (`docs/brain/operations/index.md`)**:
+  - Solo si el proyecto tiene requisitos reales de despliegue, servicios o topologia por entorno, enlaza en una sola linea desde `docs/brain/index.md` hacia `docs/brain/operations/index.md` (aislamiento O(1)) y documenta fichas por entorno/capacidad sin credenciales ni rutas privadas locales.
 """
 
 
@@ -58,6 +60,7 @@ Define el flujo formal de trabajo guiado por especificacion para `{config.projec
 2. **Plan Tecnico (`specs/<feature>/plan.md`)**:
    - **Architecture Alignment**: Alineacion con `docs/brain/architecture.md`.
    - **ADR Gate**: Consulta obligatoria a `docs/brain/decisions/index.md` antes de introducir patrones nuevos.
+   - **Contexto Operativo Bajo Demanda (`docs/brain/operations/index.md`)**: Si existe `docs/brain/operations/index.md`, consultar unicamente las fichas pertinentes a la tarea y entorno antes de fijar requisitos operativos; nunca convertir un `ejemplo` en requisito frente a un `hecho observado` vigente del mismo entorno; si un dato decisivo esta **ausente**, **vencido** o **contradictorio**, dejar constancia explicita de la incertidumbre y pedir comprobacion autorizada o aclaracion al usuario; usar referencias logicas sin secretos en Git y nunca volcar valores de entorno ni detalles operativos completos en `docs/brain/handoff.md` (solo estado y enlace cuando corresponda).
    - **UI / Frontend Gate**: Si la feature toca interfaz visual, alinear con `docs/brain/design.md` (creandolo antes con la skill `ui-design` si no existe) y comprobar en `docs/brain/architecture.md` si `E2E / Browser UI Tests` sigue en `N/A`; si es `N/A`, ofrecer e incluir como Tarea 1 de la feature el Auto-Bootstrap de `Agent Eyes` (Playwright + `ariaSnapshot` + Responsive Overflow Check) definido en `ui-design`.
    - **Seams bajo Prueba**: Acuerda costuras publicas de prueba apoyandose en la skill `tdd` (tests unitarios y de integracion entre modulos reales, sin acoplamiento a detalles internos).
 3. **Lista de Tareas (`specs/<feature>/tasks.md`)**:
@@ -71,7 +74,30 @@ Define el flujo formal de trabajo guiado por especificacion para `{config.projec
 6. **Consolidacion de Cerebro y Modo Mentor (Main Agent)**:
    - Actualizacion de `docs/brain/index.md`, `modules/`, `handoff.md` y redaccion de guia didactica en `guides/`.
 
-## 2. Puerta de Auditoria Independiente (Auditor Subagent)
+## 2. Contrato Minimo de Criterios, Vehiculos y Tareas
+Todo flujo SDD (y su equivalente ligero en trackers ODD) comparte esta unica fuente de verdad para expresar criterios verificables sin acoplamiento:
+
+### Plantilla Minima de Criterios Binarios Observables (`CA-N`)
+Cada criterio en `spec.md` debe poder evaluarse de forma binaria (*cumple / no cumple*) sobre un **resultado observable** y declarar exactamente un **Vehiculo de Verificacion** del siguiente vocabulario cerrado:
+- `existing-test`: cubierto por un test ya existente del proyecto.
+- `new-seam-test`: requiere crear o ampliar un test nativo en una costura publica (*seam*).
+- `invariant:<id>`: verificado por un invariante externo duradero declarado.
+- `visual-check`: verificado mediante comprobacion visual / DOM en vivo (`Agent Eyes`).
+- `manual-only`: criterio no automatizable en este ciclo (requiere justificacion breve).
+
+### Registro de Cobertura Pendiente
+- Todo `spec.md` debe incluir una seccion **Registro de Cobertura Pendiente** donde se declare explicitamente cualquier criterio `manual-only` o hueco sin cobertura automatizada y el motivo breve que lo justifica. Si todo queda cubierto, declararlo de forma explicita.
+
+### Alineacion con Trackers ODD (Organic-Driven Development)
+- Los flujos ligeros ODD en `compass-factory` reutilizan este mismo contrato de criterios binarios observables, vocabulario cerrado de vehiculos y **Registro de Cobertura Pendiente** sin definir un esquema paralelo ni duplicar reglas.
+- En exploracion ODD, si existe `docs/brain/operations/index.md`, aplicar la misma carga selectiva por tarea y entorno, prioridad de `hecho observado` vigente sobre `ejemplo`, gestion explicita de datos ausentes/vencidos/contradictorios y cero volcado de credenciales o detalles operativos en `docs/brain/handoff.md`.
+
+### Formato Canonico de `tasks.md` y Validacion Determinista
+- Formato canonico recomendado: `- [ ]` / `- [x]` con `- **Prueba Observada**: <evidencia real>`.
+- `compass check` y `compass status` tambien reconocen encabezados Markdown (`### [x] Titulo de tarea`, niveles `#` a `######`) y listas `* [x]`, ignorando ejemplos dentro de bloques cercados (```` ``` ```` o `~~~`).
+- Las marcas de cierre no estandar fuera de bloques cercados (`1. [x] ...`, `+ [x] ...`, `[x] ...`) son rechazadas por `compass check` con el error `UNPARSED_TASK_MARKER` (ruta, linea y ejemplo de correccion).
+
+## 3. Puerta de Auditoria Independiente (Auditor Subagent)
 Para prevenir la ceguera de taller (*Builder Blindness*) y la degradacion de contexto acumulado, una vez completadas las tareas en `tasks.md`, el Main Agent invoca un **Auditor Subagent** efimero con contexto limpio (*clean context*).
 
 ### Guardarrailes Estructurales de Solo Lectura:
@@ -87,8 +113,9 @@ Para prevenir la ceguera de taller (*Builder Blindness*) y la degradacion de con
 
 ### Rubrica de 4 Puntos de Auditoria:
 1. **Trazabilidad de Criterios de Aceptacion (CA-X)**:
-   - Mapear cada Criterio de Aceptacion de `spec.md` contra aserciones reales en los tests y componentes del codigo.
-   - Ningun CA puede quedar sin verificacion comprobable.
+   - Mapear cada Criterio de Aceptacion de `spec.md` contra aserciones reales en los tests y componentes del codigo, comprobando que declara un vehiculo valido del vocabulario cerrado (`existing-test`, `new-seam-test`, `invariant:<id>`, `visual-check`, `manual-only`).
+   - Verificar que las aserciones prueban el **resultado observable** (sin acoplarse a texto literal o detalles internos no fijados por el requisito) y que toda cobertura pendiente (`manual-only`) esta declarada en **Registro de Cobertura Pendiente**.
+   - Ningun CA puede quedar sin verificacion comprobable ni justificacion declarada.
 2. **Ejecucion Determinista de Comandos**:
    - Ejecutar obligatoriamente `{config.test_command}` y `{config.lint_command}`.
    - Si aplica harness o verificador propio, ejecutar `compass check` o la herramienta oficial del proyecto.
@@ -115,7 +142,7 @@ Para prevenir la ceguera de taller (*Builder Blindness*) y la degradacion de con
 4. El Main Agent delega la solucion exclusivamente en el **Builder Subagent** bajo el ciclo TDD (`RED -> GREEN -> REFACTOR`) con su respectiva **Prueba Observada**.
 5. Una vez que el Builder completa las correcciones, se vuelve a invocar al Auditor Subagent con contexto limpio para una re-auditoria completa.
 
-## 3. Regla de Verificacion Proporcional
+## 4. Regla de Verificacion Proporcional
 - El subagente constructor con modelo rapido (`flash` / fast tier) ejecuta los tests unitarios e integracion (`{config.test_command}`) en cada ciclo vertical.
 - Si la feature modifica la interfaz de usuario o flujos completos de aplicacion y el proyecto declara soporte para Playwright / E2E (`{config.e2e_command}`) en `docs/brain/architecture.md`, anade una tarea final de verificacion E2E ejecutada tambien por el subagente ligero.
 - Nunca inventar un test runner que no este declarado en `docs/brain/architecture.md`.
@@ -218,4 +245,8 @@ Antes de marcar cualquier tarea de UI como `[x]` en `tasks.md`, el subagente con
 1. **Semantic Accessibility Tree (`ariaSnapshot` / DOM Roles)**: Capturar el arbol semantico (`await page.locator('body').ariaSnapshot()` o equivalente en `egolite`/MCP) confirmando que existen los headings en jerarquia (`h1 -> h2`), botones/inputs con etiqueta accesible y los estados requeridos.
 2. **Responsive Viewport & Overflow Check (`375x812` Mobile y `1280x800` Desktop)**: Evaluar en ambos tamanos de ventana que `document.documentElement.scrollWidth <= document.documentElement.clientWidth` (cero desbordamiento horizontal roto ni solapamientos).
 3. **Zero Runtime / Console Errors**: Confirmar 0 errores en `page.on('pageerror')` y `console.error` al renderizar la vista.
+
+### 5.3 Capturas Selectivas para `visual-check` (`COMPASS_ARTIFACTS_DIR`)
+- Cuando un criterio de aceptacion declare el vehiculo `visual-check` y la variable de entorno `COMPASS_ARTIFACTS_DIR` este definida, guardar 1 o 2 capturas selectivas del estado solicitado dentro de ese directorio, evitando capturar datos privados, tokens o credenciales.
+- Cuando `COMPASS_ARTIFACTS_DIR` no exista, omitir el guardado de capturas y continuar el flujo normal de inspeccion DOM sin error ni creacion de directorios residuales.
 """

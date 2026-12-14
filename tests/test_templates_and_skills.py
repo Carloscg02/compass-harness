@@ -293,3 +293,50 @@ def test_core_package_reexports_renderer_symbols() -> None:
     assert core_render_project_bundle is render_project_bundle
 
 
+def test_sdd_workflow_skill_defines_criteria_vehicles_and_odd_alignment() -> None:
+    """Verifica el contrato unico de criterios binarios, vehiculos, cobertura pendiente y ODD."""
+    config = ProjectConfig(
+        project_name="contract-demo",
+        project_goal="Validar contrato minimo",
+        tech_stack="python",
+    )
+    bundle = render_project_bundle(config)
+    sdd_md = bundle[".compass/skills/sdd-workflow/SKILL.md"]
+
+    for vehicle in (
+        "existing-test",
+        "new-seam-test",
+        "invariant:<id>",
+        "visual-check",
+        "manual-only",
+    ):
+        assert vehicle in sdd_md, f"Falta el vehiculo {vehicle} en sdd-workflow"
+
+    assert "Cobertura Pendiente" in sdd_md
+    assert "ODD" in sdd_md
+    assert "compass-factory" in sdd_md
+    assert "UNPARSED_TASK_MARKER" in sdd_md
+    assert "### [x]" in sdd_md
+    assert "resultado observable" in sdd_md.lower()
+
+
+def test_tdd_and_ui_design_skills_map_vehicles_and_artifacts_dir() -> None:
+    """Verifica mapeo de vehiculos en tdd y convencion COMPASS_ARTIFACTS_DIR en ui-design."""
+    config = ProjectConfig(
+        project_name="contract-demo",
+        project_goal="Validar tdd y ui-design",
+        tech_stack="python",
+    )
+    bundle = render_project_bundle(config)
+
+    tdd_md = bundle[".compass/skills/tdd/SKILL.md"]
+    assert "existing-test" in tdd_md
+    assert "new-seam-test" in tdd_md
+    assert "observable" in tdd_md.lower()
+
+    ui_md = bundle[".compass/skills/ui-design/SKILL.md"]
+    assert "COMPASS_ARTIFACTS_DIR" in ui_md
+    assert "visual-check" in ui_md
+
+
+
