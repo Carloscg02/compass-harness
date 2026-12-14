@@ -289,3 +289,194 @@ def test_cli_dogfooding_on_compass_harness_repository() -> None:
     assert "HEALTHY" in status_result.output
 
 
+def test_verify_harness_parses_markdown_heading_tasks_and_mixed_formats(
+    initialized_project: Path,
+) -> None:
+    """Reconoce tareas en encabezados Markdown (#..######), asteriscos y formatos mezclados."""
+    spec_dir = initialized_project / "specs" / "02-headings"
+    spec_dir.mkdir(parents=True)
+    (spec_dir / "spec.md").write_text("# Spec\n", encoding="utf-8")
+    (spec_dir / "plan.md").write_text("# Plan\n", encoding="utf-8")
+
+    tasks_content = (
+        "# Tasks\n\n"
+        "### [x] **Tarea 1: Encabezado con prueba**\n"
+        "- **Prueba Observada**:\n"
+        "  Salida: 2 passed in 0.05s\n\n"
+        "## [ ] **Tarea 2: Encabezado abierto**\n"
+        "- **Prueba Observada**: *(Pendiente)*\n\n"
+        "* [x] **Tarea 3: Lista con asterisco y prueba**\n"
+        "  - **Prueba Observada**: Salida: ok\n\n"
+        "- [x] **Tarea 4: Lista con guion y prueba**\n"
+        "  - **Prueba Observada**: Salida: ok\n"
+    )
+    (spec_dir / "tasks.md").write_text(tasks_content, encoding="utf-8")
+
+    report = verify_harness(initialized_project)
+    assert report.passed is True
+    assert report.issues == ()
+    assert len(report.specs_progress) == 1
+    progress = report.specs_progress[0]
+    assert progress.total_tasks == 4
+    assert progress.completed_tasks == 3
+    assert progress.tasks_missing_proof == ()
+
+    runner = CliRunner()
+    status_res = runner.invoke(app, ["status", "--path", str(initialized_project)])
+    assert status_res.exit_code == 0
+    assert "02-headings: 3/4 tareas completadas" in status_res.output
+
+    check_res = runner.invoke(app, ["check", "--path", str(initialized_project)])
+    assert check_res.exit_code == 0
+    assert "3 completadas validas" in check_res.output
+
+
+def test_verify_harness_detects_missing_or_empty_proof_in_heading_tasks(
+    initialized_project: Path,
+) -> None:
+    """Reporta MISSING_OBSERVED_PROOF en encabezados [x] con prueba vacia o pendiente."""
+    spec_dir = initialized_project / "specs" / "03-heading-gaps"
+    spec_dir.mkdir(parents=True)
+    (spec_dir / "tasks.md").write_text(
+        "# Tasks\n\n"
+        "### [x] **Tarea 1: Encabezado sin seccion de prueba**\n"
+        "- Detalle cualquiera\n\n"
+        "### [X] **Tarea 2: Encabezado con prueba vacia**\n"
+        "- **Prueba Observada**:\n\n"
+        "#### [x] **Tarea 3: Encabezado con pending**\n"
+        "- **Prueba Observada**: (pending)\n",
+        encoding="utf-8",
+    )
+
+    report = verify_harness(initialized_project)
+    assert report.passed is False
+    assert len(report.specs_progress) == 1
+    progress = report.specs_progress[0]
+    assert progress.total_tasks == 3
+    assert progress.completed_tasks == 3
+    assert len(progress.tasks_missing_proof) == 3
+
+    proof_issues = [i for i in report.issues if i.code == "MISSING_OBSERVED_PROOF"]
+    assert len(proof_issues) == 3
+
+    runner = CliRunner()
+    check_res = runner.invoke(app, ["check", "--path", str(initialized_project)])
+    assert check_res.exit_code == 1
+    assert "[MISSING_OBSERVED_PROOF]" in check_res.output
+
+
+def test_verify_harness_isolates_task_body_from_following_task_proof(
+    initialized_project: Path,
+) -> None:
+    """La prueba observada de una tarea siguiente (lista o encabezado) no satisface la anterior."""
+    spec_dir = initialized_project / "specs" / "04-isolation"
+    spec_dir.mkdir(parents=True)
+    (spec_dir / "tasks.md").write_text(
+        "# Tasks\n\n"
+        "- [x] **Tarea 1: Lista sin prueba seguida de encabezado con prueba**\n"
+        "  - Sin prueba propia.\n\n"
+        "### [x] **Tarea 2: Encabezado con prueba real**\n"
+        "- **Prueba Observada**:\n"
+        "  Salida: 1 passed in 0.01s\n\n"
+        "### [x] **Tarea 3: Encabezado sin prueba seguido de lista con prueba**\n"
+        "- Sin prueba propia.\n\n"
+        "- [x] **Tarea 4: Lista con prueba real**\n"
+        "  - **Prueba Observada**:\n"
+        "    Salida: 1 passed in 0.01s\n",
+        encoding="utf-8",
+    )
+
+    report = verify_harness(initialized_project)
+    assert report.passed is False
+    progress = report.specs_progress[0]
+    assert progress.total_tasks == 4
+    assert progress.completed_tasks == 4
+    assert len(progress.tasks_missing_proof) == 2
+    assert "Tarea 1" in progress.tasks_missing_proof[0]
+    assert "Tarea 3" in progress.tasks_missing_proof[1]
+
+
+def test_verify_harness_ignores_fenced_code_blocks_in_tasks_md(
+    initialized_project: Path,
+) -> None:
+    """Ignora checkboxes y cabeceras Prueba Observada dentro de bloques ``` y ~~~."""
+    spec_dir = initialized_project / "specs" / "05-fences"
+    spec_dir.mkdir(parents=True)
+    (spec_dir / "tasks.md").write_text(
+        "# Tasks\n\n"
+        "Ejemplo de plantilla:\n"
+        "```markdown\n"
+        "- [x] **Tarea falsa en backticks**\n"
+        "  - **Prueba Observada**: Salida falsa\n"
+        "1. [x] **Marcador no estandar dentro de fence**\n"
+        "```\n\n"
+        "~~~markdown\n"
+        "### [x] **Tarea falsa en tildes**\n"
+        "- **Prueba Observada**: Salida falsa\n"
+        "~~~\n\n"
+        "- [x] **Tarea real sin prueba propia**\n"
+        "  ```markdown\n"
+        "  - **Prueba Observada**: Falsa dentro de codigo\n"
+        "  ```\n\n"
+        "- [x] **Tarea real con bloque vacio tras header**\n"
+        "  - **Prueba Observada**:\n"
+        "    ```bash\n"
+        "    ```\n\n"
+        "- [x] **Tarea real valida con bloque de salida**\n"
+        "  - **Prueba Observada**:\n"
+        "    ```bash\n"
+        "    pytest -q\n"
+        "    1 passed in 0.02s\n"
+        "    ```\n",
+        encoding="utf-8",
+    )
+
+    report = verify_harness(initialized_project)
+    assert report.passed is False
+    progress = report.specs_progress[0]
+    assert progress.total_tasks == 3
+    assert progress.completed_tasks == 3
+    assert len(progress.tasks_missing_proof) == 2
+    assert "Tarea real sin prueba propia" in progress.tasks_missing_proof[0]
+    assert "Tarea real con bloque vacio tras header" in progress.tasks_missing_proof[1]
+
+    unparsed_issues = [i for i in report.issues if i.code == "UNPARSED_TASK_MARKER"]
+    assert unparsed_issues == []
+
+
+def test_verify_harness_reports_unparsed_closed_task_markers_with_line_and_example(
+    initialized_project: Path,
+) -> None:
+    """Emite UNPARSED_TASK_MARKER con ruta, linea 1-based y ejemplo ante cierres no soportados."""
+    spec_dir = initialized_project / "specs" / "06-unparsed"
+    spec_dir.mkdir(parents=True)
+    (spec_dir / "tasks.md").write_text(
+        "# Tasks\n\n"
+        "1. [x] Demo numerada\n"
+        "2) [X] Demo parentesis\n"
+        "+ [x] Demo con mas\n"
+        "####### [x] Demo nivel 7\n"
+        "[x] Demo sin marcador\n",
+        encoding="utf-8",
+    )
+
+    report = verify_harness(initialized_project)
+    assert report.passed is False
+    unparsed = [i for i in report.issues if i.code == "UNPARSED_TASK_MARKER"]
+    assert len(unparsed) == 5
+
+    expected_lines = [3, 4, 5, 6, 7]
+    for issue, line_no in zip(unparsed, expected_lines, strict=True):
+        assert issue.path == "specs/06-unparsed/tasks.md"
+        assert f"Linea {line_no}" in issue.message or f"linea {line_no}" in issue.message.lower()
+        assert "- [x]" in issue.message
+        assert "### [x]" in issue.message
+
+    runner = CliRunner()
+    check_res = runner.invoke(app, ["check", "--path", str(initialized_project)])
+    assert check_res.exit_code == 1
+    assert "[UNPARSED_TASK_MARKER] specs/06-unparsed/tasks.md:" in check_res.output
+
+
+
+

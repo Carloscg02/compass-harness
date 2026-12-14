@@ -20,7 +20,9 @@ ASSISTANT_SKILL_DIRS: tuple[str, ...] = (
     ".claude/skills",
     ".cursor/skills",
 )
-TASK_HEADER_PATTERN = re.compile(r"^-\s*\[([ xX])\]\s*(.*)$")
+TASK_HEADER_PATTERN = re.compile(r"^(?:[-*]|#{1,6})\s*\[([ xX])\]\s*(.*)$")
+UNPARSED_CLOSED_TASK_PATTERN = re.compile(r"^(?:(?:\d+[.)]|#{7,}|\+)\s*)?\[([xX])\]\s*(.*)$")
+CODE_FENCE_OPEN_PATTERN = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 OBSERVED_PROOF_HEADER_PATTERN = re.compile(
     r"^\s*(?:-\s*)?(?:\*{0,2}|#{1,6}\s*)(?:Prueba Observada|Observed Proof)\*{0,2}\s*:",
     re.IGNORECASE,
@@ -70,43 +72,118 @@ class HarnessReport:
         return self.is_installed and len(self.issues) == 0
 
 
-def _parse_tasks_file(content: str) -> list[tuple[bool, str, list[str]]]:
-    """Parsea el contenido de tasks.md retornando lista de (completada, titulo, lineas_cuerpo)."""
-    tasks: list[tuple[bool, str, list[str]]] = []
-    current_task: Optional[tuple[bool, str, list[str]]] = None
+def _open_fence_marker(line: str) -> Optional[tuple[str, int]]:
+    """Detecta la apertura de una valla de codigo cercada (``` o ~~~) y retorna (char, len)."""
+    match = CODE_FENCE_OPEN_PATTERN.match(line)
+    if not match:
+        return None
+    fence = match.group(1)
+    info_string = match.group(2)
+    # CommonMark: una valla de backticks no puede contener backticks en su info string.
+    if fence[0] == "`" and "`" in info_string:
+        return None
+    return (fence[0], len(fence))
 
-    for line in content.splitlines():
-        match = TASK_HEADER_PATTERN.match(line.strip())
-        if match:
+
+def _is_fence_close(line: str, fence_char: str, fence_len: int) -> bool:
+    """Determina si una linea cierra la valla de codigo activa."""
+    return bool(re.match(rf"^\s*{re.escape(fence_char)}{{{fence_len},}}\s*$", line))
+
+
+def _parse_tasks_with_diagnostics(
+    content: str,
+) -> tuple[list[tuple[bool, str, list[tuple[str, bool]]]], list[tuple[int, str]]]:
+    """Parsea tasks.md excluyendo cercas de codigo y reportando marcas [x] no soportadas."""
+    tasks: list[tuple[bool, str, list[tuple[str, bool]]]] = []
+    unparsed_markers: list[tuple[int, str]] = []
+    current_task: Optional[tuple[bool, str, list[tuple[str, bool]]]] = None
+    active_fence: Optional[tuple[str, int]] = None
+
+    for line_no, line in enumerate(content.splitlines(), start=1):
+        if active_fence is not None:
+            fence_char, fence_len = active_fence
+            if current_task is not None:
+                current_task[2].append((line, True))
+            if _is_fence_close(line, fence_char, fence_len):
+                active_fence = None
+            continue
+
+        opened_fence = _open_fence_marker(line)
+        if opened_fence is not None:
+            active_fence = opened_fence
+            if current_task is not None:
+                current_task[2].append((line, True))
+            continue
+
+        stripped = line.strip()
+        task_match = TASK_HEADER_PATTERN.match(stripped)
+        if task_match:
             if current_task is not None:
                 tasks.append(current_task)
-            is_done = match.group(1).lower() == "x"
-            title = match.group(2).strip()
+            is_done = task_match.group(1).lower() == "x"
+            title = task_match.group(2).strip()
             current_task = (is_done, title, [])
+        elif UNPARSED_CLOSED_TASK_PATTERN.match(stripped):
+            unparsed_markers.append((line_no, stripped))
         elif current_task is not None:
-            current_task[2].append(line)
+            current_task[2].append((line, False))
 
     if current_task is not None:
         tasks.append(current_task)
 
-    return tasks
+    return tasks, unparsed_markers
 
 
-def _has_valid_observed_proof(body_lines: list[str]) -> bool:
-    """Determina si las lineas del cuerpo de una tarea contienen evidencia de prueba observada valida."""
+def _parse_tasks_file(content: str) -> list[tuple[bool, str, list[str]]]:
+    """Parsea el contenido de tasks.md retornando lista de (completada, titulo, lineas_cuerpo)."""
+    tasks_with_meta, _ = _parse_tasks_with_diagnostics(content)
+    return [
+        (is_done, title, [line for line, _ in body_entries])
+        for is_done, title, body_entries in tasks_with_meta
+    ]
+
+
+def _strip_fence_delimiters(lines: list[str]) -> list[str]:
+    """Elimina las lineas delimitadoras de apertura/cierre de cercas conservando su contenido."""
+    filtered: list[str] = []
+    active_fence: Optional[tuple[str, int]] = None
+    for line in lines:
+        if active_fence is not None:
+            if _is_fence_close(line, active_fence[0], active_fence[1]):
+                active_fence = None
+                continue
+            filtered.append(line)
+            continue
+
+        opened = _open_fence_marker(line)
+        if opened is not None:
+            active_fence = opened
+            continue
+        filtered.append(line)
+    return filtered
+
+
+def _has_valid_observed_proof(body_entries: list[tuple[str, bool]] | list[str]) -> bool:
+    """Determina si el cuerpo de una tarea contiene evidencia de prueba observada valida."""
+    entries: list[tuple[str, bool]] = [
+        entry if isinstance(entry, tuple) else (entry, False)
+        for entry in body_entries
+    ]
+
     found_idx = -1
-    for i, line in enumerate(body_lines):
-        if OBSERVED_PROOF_HEADER_PATTERN.match(line):
+    for i, (line, in_fence) in enumerate(entries):
+        if not in_fence and OBSERVED_PROOF_HEADER_PATTERN.match(line):
             found_idx = i
             break
 
     if found_idx == -1:
         return False
 
-    proof_lines = body_lines[found_idx:]
+    proof_lines = [line for line, _ in entries[found_idx:]]
     first_line_rest = proof_lines[0].split(":", 1)[1] if ":" in proof_lines[0] else ""
-    all_content = "\n".join([first_line_rest] + proof_lines[1:])
-    cleaned = all_content.strip(" \t\r\n*:_")
+    following_lines = _strip_fence_delimiters(proof_lines[1:])
+    all_content = "\n".join([first_line_rest] + following_lines)
+    cleaned = all_content.strip(" \t\r\n*:_`~")
 
     if not cleaned:
         return False
@@ -280,13 +357,25 @@ def verify_harness(root: Path) -> HarnessReport:
 
                 if has_tasks_md:
                     tasks_content = tasks_file.read_text(encoding="utf-8")
-                    parsed_tasks = _parse_tasks_file(tasks_content)
+                    parsed_tasks, unparsed_markers = _parse_tasks_with_diagnostics(tasks_content)
                     total_tasks = len(parsed_tasks)
 
-                    for is_done, title, body_lines in parsed_tasks:
+                    for line_no, raw_line in unparsed_markers:
+                        issues.append(
+                            CheckIssue(
+                                code="UNPARSED_TASK_MARKER",
+                                path=f"specs/{spec_id}/tasks.md",
+                                message=(
+                                    f"Linea {line_no}: marca de cierre de tarea no reconocida ('{raw_line}'). "
+                                    "Usa '- [x] Titulo de tarea' o '### [x] Titulo de tarea'."
+                                ),
+                            )
+                        )
+
+                    for is_done, title, body_entries in parsed_tasks:
                         if is_done:
                             completed_tasks += 1
-                            if not _has_valid_observed_proof(body_lines):
+                            if not _has_valid_observed_proof(body_entries):
                                 tasks_missing_proof.append(title)
                                 issues.append(
                                     CheckIssue(

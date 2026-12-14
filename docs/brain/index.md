@@ -39,9 +39,9 @@
 - [x] **Paso 7 (`07-auditor-subagent`)**: Puerta de Auditoría Independiente en Flujo SDD con contexto limpio y modelo rápido ([Spec](../../specs/07-auditor-subagent/spec.md)).
 - [x] **Paso 8 (`08-compass-update`)**: Subcomando `compass update` para sincronización determinista de arneses existentes ([Spec](../../specs/08-compass-update/spec.md)).
 
-### 4b. Hoja de Ruta v1.3+ (Futuro — Pendiente)
-- [ ] [Contexto operativo bajo demanda](operational-context.md) — Contrato de fichas, vigencia y selección de información por tarea y entorno. Coordinar con Compass Factory.
-- [ ] [Verificación del cierre de tareas](verification-gaps.md) — Detectar tareas omitidas por el parser y delimitar qué se verificó del cerebro y del despliegue. Incluye reproducción y criterios propuestos.
+### 4b. Hoja de Ruta v1.3+ (Bloque 2 y Futuro)
+- [x] **Paso 9 (`09-task-verification-and-criteria`)**: Parser de tareas (`- [x]`, `* [x]`, `#{1,6} [x]`), exclusión de cercas de código, `UNPARSED_TASK_MARKER` y contrato único de criterios/vehículos en skills ([Spec](../../specs/09-task-verification-and-criteria/spec.md), origen en [verification-gaps.md](verification-gaps.md); el alcance opcional de despliegue remoto sigue fuera de `compass check` offline).
+- [ ] **Paso 10 (`10-operational-context-contract`)**: [Contexto operativo bajo demanda](operational-context.md) — Contrato portable de fichas, vigencia, preservación en `init`/`update` y comprobación offline en `compass check`.
 - [ ] **Futuro (v1.3+): Soporte ODD + RDD (Organic-Driven Development + Receipt-Driven Development)** — Incorporar un carril/perfil ligero ODD + RDD proporcional al riesgo (compatible con la memoria `docs/brain/` y `compass check`) inspirado en el flujo ya implementado y verificado en [compass-factory](https://github.com/Carloscg02/compass-factory.git) (referencia: `src/compass_factory/workflows/{odd,compass-odd,odd-no-rdd}.yaml`, `src/compass_factory/core/risk_gate.py`, `src/compass_factory/core/workflows.py` y `src/compass_factory/core/orchestrator.py`).
 
 ---

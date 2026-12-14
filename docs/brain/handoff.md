@@ -1,7 +1,8 @@
 # Relevo de compass-harness
 
-- v1.2 completada. La plantilla de mentoría incorpora entrevista previa y selección de temas. La hoja de ruta v1.3+ conserva la propuesta ODD + RDD basada en compass-factory.
-- El 12 de diciembre de 2026 se reprodujo un falso positivo de `compass check`. El fallo queda [documentado para la siguiente especificación](verification-gaps.md), pendiente de corregir.
-- Nueva propuesta pendiente de [contexto operativo bajo demanda](operational-context.md). Coordinar el contrato con Factory antes de cambiar las plantillas.
-- Para la verificación del cierre. Acordar cómo tratar encabezados de tarea antes de modificar el parser. Evaluar por separado las comprobaciones opcionales del despliegue.
-- Verificación local. `pytest` 66 pruebas superadas y `compass check` 25 tareas válidas.
+- **Rama actual**: `feat/bloque-2-v1.3` (desde `main`), implementando la entrega hermana del Bloque 2 en v1.3.
+- **Spec 09 (`09-task-verification-and-criteria`)**: COMPLETADA y aprobada por Auditor independiente read-only (`VERDICT: APPROVED`).
+  - `verifier.py` soporta listas (`- [x]`, `* [x]`) y encabezados (`#{1,6} [x]`), ignora bloques cercados (```` ``` ```` / `~~~`) y falla con `UNPARSED_TASK_MARKER` (ruta, línea 1-based, ejemplo) ante marcas no estándar.
+  - Skills actualizadas con vocabulario cerrado (`existing-test`, `new-seam-test`, `invariant:<id>`, `visual-check`, `manual-only`), Cobertura Pendiente, alineación ODD y convención `COMPASS_ARTIFACTS_DIR` en `ui-design`.
+- **Siguiente paso inmediato**: Ejecutar Spec 10 (`10-operational-context-contract`) en SDD (`spec -> plan -> tasks -> TDD -> Auditoría read-only -> consolidación`) y fusionar en `main`.
+- **Verificación local**: `.venv/bin/pytest -v` (`73 passed`) y `.venv/bin/compass check` (`29 completadas validas`, `COMPASS_CHECK_PASSED`).
