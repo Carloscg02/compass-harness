@@ -15,6 +15,7 @@ REQUIRED_BRAIN_FILES: tuple[str, ...] = (
 AGENTS_MAX_LINES = 99
 HANDOFF_MAX_LINES = 30
 DESIGN_MAX_LINES = 80
+OPERATIONS_INDEX_MAX_LINES = 80
 ASSISTANT_SKILL_DIRS: tuple[str, ...] = (
     ".agents/skills",
     ".claude/skills",
@@ -26,6 +27,21 @@ CODE_FENCE_OPEN_PATTERN = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 OBSERVED_PROOF_HEADER_PATTERN = re.compile(
     r"^\s*(?:-\s*)?(?:\*{0,2}|#{1,6}\s*)(?:Prueba Observada|Observed Proof)\*{0,2}\s*:",
     re.IGNORECASE,
+)
+MARKDOWN_LINK_PATTERN = re.compile(r"(?<!!)\[[^\]]+\]\(([^)]+)\)")
+INLINE_CODE_SPAN_PATTERN = re.compile(r"`[^`]*`")
+OPS_PRIVATE_KEY_PATTERN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+OPS_KNOWN_TOKEN_PATTERN = re.compile(
+    r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})\b"
+)
+OPS_CREDENTIAL_PATTERN = re.compile(
+    r"(?im)\b(?:password|passwd|api_key|apikey|token|bearer)\b\s*[:=]\s*[\"']?(?!<|\$\{|\$\(|env:|secret:|vault:|placeholder|example|ejemplo|none|n/a|pendiente|\*)([^\s\"'`]{6,})"
+)
+OPS_SECRET_ASSIGN_PATTERN = re.compile(
+    r"(?im)\bsecret\b(?:\s*=\s*|\s*:\s+|\s*:\s*[\"'])[\"']?(?!<|\$\{|\$\(|env:|secret:|vault:|placeholder|example|ejemplo|none|n/a|pendiente|\*)([^\s\"'`]{6,})"
+)
+OPS_PRIVATE_PATH_PATTERN = re.compile(
+    r"(?:/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|C:\\Users\\[A-Za-z0-9._-]+\\)"
 )
 
 
@@ -65,6 +81,7 @@ class HarnessReport:
     issues: tuple[CheckIssue, ...] = ()
     has_design_contract: bool = False
     has_agent_eyes: bool = False
+    has_operations_context: bool = False
 
     @property
     def passed(self) -> bool:
@@ -199,6 +216,207 @@ def _has_valid_observed_proof(body_entries: list[tuple[str, bool]] | list[str]) 
     return True
 
 
+def _iter_non_fenced_lines(content: str) -> list[str]:
+    """Devuelve unicamente las lineas fuera de bloques de codigo cercados."""
+    result: list[str] = []
+    active_fence: Optional[tuple[str, int]] = None
+    for line in content.splitlines():
+        if active_fence is not None:
+            if _is_fence_close(line, active_fence[0], active_fence[1]):
+                active_fence = None
+            continue
+        opened = _open_fence_marker(line)
+        if opened is not None:
+            active_fence = opened
+            continue
+        result.append(line)
+    return result
+
+
+def _extract_markdown_links_outside_fences(content: str) -> list[str]:
+    """Extrae destinos de enlaces Markdown fuera de cercas de codigo y codigo inline."""
+    targets: list[str] = []
+    for line in _iter_non_fenced_lines(content):
+        sanitized = INLINE_CODE_SPAN_PATTERN.sub("", line)
+        targets.extend(MARKDOWN_LINK_PATTERN.findall(sanitized))
+    return targets
+
+
+def _validate_ops_sheet_format(rel_path: str, content: str) -> list[CheckIssue]:
+    """Valida los campos minimos obligatorios de una ficha operativa."""
+    body_low = "\n".join(_iter_non_fenced_lines(content)).lower()
+    missing: list[str] = []
+
+    if "entorno" not in body_low and "environment" not in body_low:
+        missing.append("entorno/environment")
+    if "fuente autorizada" not in body_low and "authorized source" not in body_low:
+        missing.append("fuente autorizada/authorized source")
+    if not any(
+        tag in body_low
+        for tag in ("ejemplo", "example", "declarado", "declared", "observado", "observed")
+    ):
+        missing.append("clasificacion (ejemplo/declarado/observado)")
+
+    has_observation = any(
+        marker in body_low
+        for marker in (
+            "hecho observado",
+            "observado:",
+            "observed:",
+            "**observado**",
+            "**observed**",
+            "observed fact",
+            "### observado",
+            "### observed",
+        )
+    )
+    if has_observation:
+        if "fecha" not in body_low and "date" not in body_low:
+            missing.append("fecha/date para hecho observado")
+        if "vigencia" not in body_low and "ttl" not in body_low and "validity" not in body_low:
+            missing.append("vigencia/ttl para hecho observado")
+
+    if not missing:
+        return []
+
+    return [
+        CheckIssue(
+            code="INVALID_OPS_SHEET",
+            path=rel_path,
+            message=f"Ficha operativa incompleta; falta: {', '.join(missing)}.",
+        )
+    ]
+
+
+def _scan_ops_secrets_and_paths(rel_path: str, content: str) -> list[CheckIssue]:
+    """Escanea offline credenciales literales, claves privadas, tokens y rutas privadas."""
+    reasons: list[str] = []
+    if OPS_PRIVATE_KEY_PATTERN.search(content):
+        reasons.append("bloque de clave privada")
+    if OPS_KNOWN_TOKEN_PATTERN.search(content):
+        reasons.append("token de servicio reconocible")
+    if OPS_CREDENTIAL_PATTERN.search(content) or OPS_SECRET_ASSIGN_PATTERN.search(content):
+        reasons.append("credencial literal sin placeholder logico")
+    if OPS_PRIVATE_PATH_PATTERN.search(content):
+        reasons.append("ruta privada de home de usuario")
+
+    if not reasons:
+        return []
+
+    return [
+        CheckIssue(
+            code="OPS_SECRET_OR_PRIVATE_PATH",
+            path=rel_path,
+            message=f"Contenido sensible o no portable detectado ({', '.join(reasons)}). Usa referencias logicas (env:/secret:).",
+        )
+    ]
+
+
+def _verify_operations_context(
+    root_path: Path, index_content: Optional[str]
+) -> tuple[bool, list[CheckIssue]]:
+    """Valida de forma determinista y offline el contrato opcional docs/brain/operations/."""
+    ops_dir = root_path / "docs" / "brain" / "operations"
+    if not ops_dir.is_dir():
+        return False, []
+
+    ops_index = ops_dir / "index.md"
+    ops_sheets = sorted(p for p in ops_dir.rglob("*.md") if p != ops_index)
+    if not ops_index.is_file() and not ops_sheets:
+        return False, []
+
+    issues: list[CheckIssue] = []
+
+    # 1. Aislamiento O(1) en docs/brain/index.md
+    if index_content is not None:
+        ops_lines = [line for line in index_content.splitlines() if "operations/" in line]
+        if len(ops_lines) > 1:
+            issues.append(
+                CheckIssue(
+                    code="OPS_INDEX_BLOAT",
+                    path="docs/brain/index.md",
+                    message=(
+                        f"docs/brain/index.md contiene {len(ops_lines)} referencias a operations/; "
+                        "debe mantener aislamiento O(1) enlazando unicamente a operations/index.md."
+                    ),
+                )
+            )
+        elif "operations/index.md" not in index_content:
+            issues.append(
+                CheckIssue(
+                    code="OPS_INDEX_UNLINKED",
+                    path="docs/brain/index.md",
+                    message="docs/brain/index.md debe enlazar al sub-indice operations/index.md.",
+                )
+            )
+
+    # 2. Validacion de docs/brain/operations/index.md (presupuesto y enlaces)
+    files_to_scan: list[Path] = []
+    if not ops_index.is_file():
+        issues.append(
+            CheckIssue(
+                code="OPS_INDEX_UNLINKED",
+                path="docs/brain/operations/index.md",
+                message="Existen fichas en docs/brain/operations/ pero falta docs/brain/operations/index.md.",
+            )
+        )
+    else:
+        files_to_scan.append(ops_index)
+        ops_index_content = ops_index.read_text(encoding="utf-8")
+        ops_index_lines = ops_index_content.splitlines()
+        if len(ops_index_lines) > OPERATIONS_INDEX_MAX_LINES:
+            issues.append(
+                CheckIssue(
+                    code="BUDGET_EXCEEDED",
+                    path="docs/brain/operations/index.md",
+                    message=(
+                        f"docs/brain/operations/index.md excede el presupuesto maximo de "
+                        f"{OPERATIONS_INDEX_MAX_LINES} lineas ({len(ops_index_lines)} lineas)."
+                    ),
+                )
+            )
+
+        for raw_target in _extract_markdown_links_outside_fences(ops_index_content):
+            stripped = raw_target.strip()
+            if not stripped:
+                continue
+            target_token = stripped.split()[0].strip("<>")
+            low_target = target_token.lower()
+            if (
+                low_target.startswith("http://")
+                or low_target.startswith("https://")
+                or low_target.startswith("mailto:")
+                or target_token.startswith("#")
+            ):
+                continue
+            clean_target = target_token.split("#", 1)[0].split("?", 1)[0].strip()
+            if clean_target.lower().endswith(".md"):
+                resolved = (ops_index.parent / clean_target).resolve()
+                if not resolved.is_file():
+                    issues.append(
+                        CheckIssue(
+                            code="BROKEN_OPS_LINK",
+                            path="docs/brain/operations/index.md",
+                            message=f"Enlace operativo roto en operations/index.md: '{clean_target}' no existe.",
+                        )
+                    )
+
+    # 3. Validacion de formato de fichas operativas
+    for sheet in ops_sheets:
+        files_to_scan.append(sheet)
+        rel_sheet = sheet.relative_to(root_path).as_posix()
+        sheet_content = sheet.read_text(encoding="utf-8")
+        issues.extend(_validate_ops_sheet_format(rel_sheet, sheet_content))
+
+    # 4. Escaneo offline de secretos y rutas privadas
+    for doc_path in files_to_scan:
+        rel_doc = doc_path.relative_to(root_path).as_posix()
+        doc_content = doc_path.read_text(encoding="utf-8")
+        issues.extend(_scan_ops_secrets_and_paths(rel_doc, doc_content))
+
+    return True, issues
+
+
 def verify_harness(root: Path) -> HarnessReport:
     """Audita de forma determinista el estado e invariantes del arnes en el proyecto."""
     root_path = Path(root).resolve()
@@ -287,6 +505,7 @@ def verify_harness(root: Path) -> HarnessReport:
 
     # 3. Aislamiento O(1) de decisiones tecnicas en docs/brain/index.md
     index_file = root_path / "docs/brain/index.md"
+    index_content: Optional[str] = None
     if index_file.is_file():
         index_content = index_file.read_text(encoding="utf-8")
         index_lines = index_content.splitlines()
@@ -310,6 +529,10 @@ def verify_harness(root: Path) -> HarnessReport:
                     ),
                 )
             )
+
+    # 3.1 Contexto operativo bajo demanda (docs/brain/operations/)
+    has_operations_context, ops_issues = _verify_operations_context(root_path, index_content)
+    issues.extend(ops_issues)
 
     # 4. Inspeccion de Skills y Enlaces Simbolicos
     installed_skills: list[str] = []
@@ -411,4 +634,5 @@ def verify_harness(root: Path) -> HarnessReport:
         issues=tuple(issues),
         has_design_contract=has_design_contract,
         has_agent_eyes=has_agent_eyes,
+        has_operations_context=has_operations_context,
     )

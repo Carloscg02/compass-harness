@@ -37,6 +37,8 @@ Guia al agente en la negociacion arquitectonica y estructuracion inicial para `{
 - **Consolidacion de Contratos UI y Archivos Legacy en Brownfield**:
   - Si existe un `DESIGN.md` en la raiz del proyecto, sintetiza sus tokens, tipografia y reglas en `docs/brain/design.md` (`<= 80` lineas) durante el onboarding para que el contrato UI quede activo en el Cerebro.
   - Si existen archivos de arneses antiguos (`agents.md` en minusculas, `SDD-WoW.md`, `.agent/`), advierte al usuario y consolida su conocimiento util en el nuevo Cerebro para no dejar dos routers contradictorios (`AGENTS.md` vs `agents.md`).
+- **Contexto Operativo Bajo Demanda (`docs/brain/operations/index.md`)**:
+  - Solo si el proyecto tiene requisitos reales de despliegue, servicios o topologia por entorno, enlaza en una sola linea desde `docs/brain/index.md` hacia `docs/brain/operations/index.md` (aislamiento O(1)) y documenta fichas por entorno/capacidad sin credenciales ni rutas privadas locales.
 """
 
 
@@ -58,6 +60,7 @@ Define el flujo formal de trabajo guiado por especificacion para `{config.projec
 2. **Plan Tecnico (`specs/<feature>/plan.md`)**:
    - **Architecture Alignment**: Alineacion con `docs/brain/architecture.md`.
    - **ADR Gate**: Consulta obligatoria a `docs/brain/decisions/index.md` antes de introducir patrones nuevos.
+   - **Contexto Operativo Bajo Demanda (`docs/brain/operations/index.md`)**: Si existe `docs/brain/operations/index.md`, consultar unicamente las fichas pertinentes a la tarea y entorno antes de fijar requisitos operativos; nunca convertir un `ejemplo` en requisito frente a un `hecho observado` vigente del mismo entorno; si un dato decisivo esta **ausente**, **vencido** o **contradictorio**, dejar constancia explicita de la incertidumbre y pedir comprobacion autorizada o aclaracion al usuario; usar referencias logicas sin secretos en Git y nunca volcar valores de entorno ni detalles operativos completos en `docs/brain/handoff.md` (solo estado y enlace cuando corresponda).
    - **UI / Frontend Gate**: Si la feature toca interfaz visual, alinear con `docs/brain/design.md` (creandolo antes con la skill `ui-design` si no existe) y comprobar en `docs/brain/architecture.md` si `E2E / Browser UI Tests` sigue en `N/A`; si es `N/A`, ofrecer e incluir como Tarea 1 de la feature el Auto-Bootstrap de `Agent Eyes` (Playwright + `ariaSnapshot` + Responsive Overflow Check) definido en `ui-design`.
    - **Seams bajo Prueba**: Acuerda costuras publicas de prueba apoyandose en la skill `tdd` (tests unitarios y de integracion entre modulos reales, sin acoplamiento a detalles internos).
 3. **Lista de Tareas (`specs/<feature>/tasks.md`)**:
@@ -87,6 +90,7 @@ Cada criterio en `spec.md` debe poder evaluarse de forma binaria (*cumple / no c
 
 ### Alineacion con Trackers ODD (Organic-Driven Development)
 - Los flujos ligeros ODD en `compass-factory` reutilizan este mismo contrato de criterios binarios observables, vocabulario cerrado de vehiculos y **Registro de Cobertura Pendiente** sin definir un esquema paralelo ni duplicar reglas.
+- En exploracion ODD, si existe `docs/brain/operations/index.md`, aplicar la misma carga selectiva por tarea y entorno, prioridad de `hecho observado` vigente sobre `ejemplo`, gestion explicita de datos ausentes/vencidos/contradictorios y cero volcado de credenciales o detalles operativos en `docs/brain/handoff.md`.
 
 ### Formato Canonico de `tasks.md` y Validacion Determinista
 - Formato canonico recomendado: `- [ ]` / `- [x]` con `- **Prueba Observada**: <evidencia real>`.

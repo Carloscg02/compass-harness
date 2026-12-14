@@ -14,6 +14,8 @@ from compass_harness.core.installer import (
 )
 from compass_harness.core.renderer import (
     ProjectConfig,
+    render_operation_sheet_md,
+    render_operations_index_md,
     render_project_bundle,
 )
 from compass_harness.core.updater import (
@@ -49,6 +51,8 @@ __all__ = [
     "inspect_project",
     "plan_installation",
     "plan_update",
+    "render_operation_sheet_md",
+    "render_operations_index_md",
     "render_project_bundle",
     "save_project_config",
     "verify_harness",

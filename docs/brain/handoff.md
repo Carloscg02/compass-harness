@@ -1,8 +1,7 @@
 # Relevo de compass-harness
 
-- **Rama actual**: `feat/bloque-2-v1.3` (desde `main`), implementando la entrega hermana del Bloque 2 en v1.3.
-- **Spec 09 (`09-task-verification-and-criteria`)**: COMPLETADA y aprobada por Auditor independiente read-only (`VERDICT: APPROVED`).
-  - `verifier.py` soporta listas (`- [x]`, `* [x]`) y encabezados (`#{1,6} [x]`), ignora bloques cercados (```` ``` ```` / `~~~`) y falla con `UNPARSED_TASK_MARKER` (ruta, línea 1-based, ejemplo) ante marcas no estándar.
-  - Skills actualizadas con vocabulario cerrado (`existing-test`, `new-seam-test`, `invariant:<id>`, `visual-check`, `manual-only`), Cobertura Pendiente, alineación ODD y convención `COMPASS_ARTIFACTS_DIR` en `ui-design`.
-- **Siguiente paso inmediato**: Ejecutar Spec 10 (`10-operational-context-contract`) en SDD (`spec -> plan -> tasks -> TDD -> Auditoría read-only -> consolidación`) y fusionar en `main`.
-- **Verificación local**: `.venv/bin/pytest -v` (`73 passed`) y `.venv/bin/compass check` (`29 completadas validas`, `COMPASS_CHECK_PASSED`).
+- **Estado**: Entrega hermana del **Bloque 2 (v1.3)** completada e integrada en `main` (`Spec 09` y `Spec 10` con Auditoría independiente read-only `APPROVED`).
+- **Spec 09 (`09-task-verification-and-criteria`)**: `verifier.py` soporta listas (`- [x]`, `* [x]`) y encabezados (`#{1,6} [x]`), ignora bloques cercados y rechaza marcas no estándar (`UNPARSED_TASK_MARKER`); skills unifican el contrato mínimo de criterios, 5 vehículos, Cobertura Pendiente, ODD y `COMPASS_ARTIFACTS_DIR`.
+- **Spec 10 (`10-operational-context-contract`)**: Plantillas opcionales `docs/brain/operations/`, reglas selectivas en skills, preservación en `init`/`update` y validación offline en `compass check` (enlaces, formato, presupuesto y detección de secretos/rutas privadas).
+- **Siguiente paso sugerido**: Sincronizar `compass-factory` con las nuevas skills/verificaciones (`phase-bloque-2-verificacion-criterio` y `contexto-operativo-bajo-demanda`) o abordar la propuesta futura ODD + RDD.
+- **Verificación local**: `.venv/bin/pytest -v` (`86 passed`) y `.venv/bin/compass check` (`33 completadas validas`, `COMPASS_CHECK_PASSED`).

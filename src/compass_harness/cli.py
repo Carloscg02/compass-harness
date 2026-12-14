@@ -228,6 +228,9 @@ def status(
     if report.has_design_contract and not report.has_agent_eyes:
         console.print("  Aviso UI: Contrato UI activo pero E2E / Agent Eyes esta en N/A. Usa la skill ui-design para auto-configurar Playwright + ariaSnapshot.")
 
+    ops_status = "Activo" if report.has_operations_context else "No configurado / Opcional"
+    console.print(f"Contexto operativo (operations/): {ops_status}")
+
     console.print(f"Enlaces simbolicos: {len(report.active_symlinks)} activos, {len(report.broken_symlinks)} rotos")
     if report.broken_symlinks:
         console.print(f"  Rotos: {', '.join(report.broken_symlinks)}")
