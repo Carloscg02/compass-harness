@@ -72,11 +72,13 @@ No todo cambio necesita el mismo nivel de ceremonia:
   3. `specs/<feature>/tasks.md`: Lista de tareas pequeñas para avanzar paso a paso.
   4. **TDD en costuras públicas (*Seams*)**: Con la skill oficial de Matt Pocock (`tdd`), las pruebas verifican la integración real entre módulos y solo se mockea lo estrictamente necesario (APIs externas o límites del sistema).
 
-### 5. Control de diseño UI (sin componentes a medias)
-Si el proyecto toca interfaz gráfica (React, Vue, Tailwind, HTML/CSS), el arnés activa reglas claras para no generar interfaces genéricas de IA:
-- Paleta y tokens definidos en `docs/brain/design.md`.
-- **Regla de los 4 estados obligatorios**: Todo componente visual debe contemplar siempre sus 4 variantes (*cargando*, *vacío*, *error* y *con datos*).
-- Comprobación responsive básica para evitar desbordamientos en móvil (`375px`) y escritorio (`1280px`).
+### 5. Diseño web y revisión en navegador
+
+Al crear o rediseñar una web, `ui-design` parte del producto, la marca y las referencias que aportes. Si le das libertad, el agente contrasta dos ideas breves y desarrolla la más adecuada. Puedes añadir referencias en otra ronda. Un ajuste puntual conserva el diseño existente.
+
+Antes de la primera entrega, el agente revisa la página en móvil y escritorio, prueba la acción principal y vuelve a comprobar los cambios. Distingue lo que ha visto de lo que ha verificado mediante el DOM. El contrato de marca se guarda en `docs/brain/design.md`. [Cómo funciona y cómo probarlo](docs/brain/modules/ui-design-governance.md).
+
+Los proyectos nuevos reciben la guía en `compass init --apply`. En uno existente, usa la versión actualizada del CLI y revisa `compass update --preview` antes de ejecutar `compass update --apply` desde la raíz del proyecto. La actualización reemplaza las plantillas gestionadas y conserva la memoria y el contrato de diseño.
 
 ### 6. Modo Mentor: el código también te enseña (`guides/`)
 Al cerrar una funcionalidad cuando pidas el modo mentor, el arnés genera guías didácticas en `guides/<feature>-GUIDE.md` explicando:
@@ -200,7 +202,7 @@ Para que el agente no tenga que releer todo el repositorio ni sature su memoria,
 1. **`tdd` (Skill oficial de Matt Pocock)**: Pruebas sobre **Seams** (costuras públicas entre módulos reales), *Vertical Slices* y mocks restringidos a límites con I/O externa (*System Boundaries*).
 2. **`project-architect`**: Diagnóstico *Greenfield* vs *Brownfield* y elección del estilo de arquitectura idóneo para el proyecto.
 3. **`sdd-workflow`**: Flujo ordenado `spec.md -> plan.md -> tasks.md` con *Prueba Observada* y puerta de auditoría independiente.
-4. **`ui-design`**: Gobernanza visual con 4 arquetipos con carácter y las 5 leyes duras para no generar interfaces genéricas.
+4. **`ui-design`**: Dirección web, identidad visual, interacción y revisión en navegador.
 5. **`mentor-guide`**: Generador bajo demanda de guías didácticas en `guides/<slug>-GUIDE.md`.
 
 ---

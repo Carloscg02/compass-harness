@@ -302,3 +302,60 @@ Solo direccion estetica basica sin secciones requeridas.
     result = runner.invoke(app, ["check", "--path", str(tmp_path)])
     assert result.exit_code == 1
     assert "INCOMPLETE_DESIGN_CONTRACT" in result.stdout
+
+
+def test_web_direction_reaches_the_skill_and_sdd_without_filling_the_router() -> None:
+    from compass_harness.core.renderer import ProjectConfig, render_project_bundle
+
+    bundle = render_project_bundle(ProjectConfig("estudio", "Publicar un catálogo", "html"))
+    skill = bundle[".compass/skills/ui-design/SKILL.md"]
+    workflow = bundle[".compass/skills/sdd-workflow/SKILL.md"]
+    router = bundle["AGENTS.md"]
+    # Las rutas de activación deben remitir a una sección real de la skill instalada.
+    title = "Dirección web"
+    for entry in (router, workflow):
+        assert ".compass/skills/ui-design/SKILL.md" in entry
+        assert f"«{title}»" in entry
+        assert "ODD" in entry
+    assert "visual-check" in workflow and "preferencias estéticas" in workflow
+    activation, separator, body = skill.partition(f"\n## {title}")
+    assert separator and "arreglo local" in activation and "zona afectada" in activation
+    section = body.partition("\n## ")[0]
+    for heading in (
+        "Antes de maquetar",
+        "Construir una página reconocible",
+        "Revisión antes de enseñar la primera versión",
+    ):
+        assert f"### {heading}" in section
+        assert heading not in router
+    assert "referencia nueva" in section and "portada" in section
+    assert "vuelve a comprobar" in section and "visual-check" in section
+    policy = skill.split("### 5.3")[-1]
+    assert "Sin `COMPASS_ARTIFACTS_DIR`" in policy and "revisión visual" in policy
+    assert "Prueba Observada" in section and "capturas" in section
+    assert "docs/brain/design.md" not in bundle
+
+
+def test_update_restores_web_guidance_without_replacing_brand(tmp_path: Path) -> None:
+    from compass_harness.core.installer import apply_installation
+    from compass_harness.core.renderer import ProjectConfig
+    from compass_harness.core.updater import apply_update
+
+    config = ProjectConfig(
+        "galeria", "Visitar exposiciones", "html",
+        target_assistants=("codex", "antigravity", "claude", "cursor"),
+    )
+    apply_installation(tmp_path, config)
+    path = ".compass/skills/ui-design/SKILL.md"
+    installed = (tmp_path / path).read_bytes()
+    assert "Dirección web" in installed.decode()
+    (tmp_path / path).write_text("# Versión anterior\n", encoding="utf-8")
+    design = tmp_path / "docs/brain/design.md"
+    original = "## Design Tokens\nArcilla\n## Typography\nSerif\n".encode()
+    design.write_bytes(original)
+
+    assert path in apply_update(tmp_path, config).updated_files
+    for folder in (".agents", ".claude", ".cursor"):
+        assert (tmp_path / folder / "skills/ui-design/SKILL.md").read_bytes() == installed
+    assert path in apply_update(tmp_path, config).skipped_files
+    assert design.read_bytes() == original

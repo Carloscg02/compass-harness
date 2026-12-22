@@ -61,7 +61,7 @@ def render_agents_md(config: "ProjectConfig") -> str:
 ---
 
 ## 5. UI / Frontend Gate (Just-In-Time Design & Agent Eyes)
-- Cuando una tarea (`FTD` o `SDD`) vaya a crear o modificar interfaz visual (HTML, CSS, Tailwind, React, Vue, Svelte), detenerse antes de escribir codigo: abrir `.compass/skills/ui-design/SKILL.md`, verificar o consensuar `docs/brain/design.md` y asegurar que el agente tiene configurada la verificacion semantica de DOM / navegador (`Agent Eyes`, cambiando `e2e_command` en `docs/brain/architecture.md` si sigue en `N/A`).
+- Antes de planificar o tocar UI (también en FTD y ODD), abre `.compass/skills/ui-design/SKILL.md`, consulta `docs/brain/design.md` y verifica Agent Eyes en `docs/brain/architecture.md`. Al crear o rediseñar una web aplica «Dirección web» incluso si ya existe contrato visual.
 """
 
 
