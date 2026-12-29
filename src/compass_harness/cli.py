@@ -14,7 +14,11 @@ from compass_harness.core.updater import (
     extract_project_config,
     plan_update,
 )
-from compass_harness.core.verifier import REQUIRED_BRAIN_FILES, verify_harness
+from compass_harness.core.verifier import (
+    REQUIRED_BRAIN_FILES,
+    CheckIssue,
+    verify_harness,
+)
 
 app = typer.Typer(
     name="compass",
@@ -25,6 +29,15 @@ app = typer.Typer(
 __all__ = ["app", "check", "init", "main", "status", "update", "version_callback"]
 
 console = Console()
+
+
+def _print_preparation_warnings(warnings: tuple[CheckIssue, ...]) -> None:
+    """Muestra avisos de preparacion sin alterar el resultado de la comprobacion."""
+    if not warnings:
+        return
+    console.print("Avisos de preparacion (no afectan al resultado):")
+    for warning in warnings:
+        console.print(f"[{warning.code}] {warning.path}: {warning.message}")
 
 
 def version_callback(value: bool) -> None:
@@ -267,12 +280,14 @@ def check(
         console.print("- Aislamiento O(1) de decisiones tecnicas respetado")
         console.print(f"- Enlaces simbolicos: {len(report.active_symlinks)} activos, 0 rotos")
         console.print(f"- Tareas con Prueba Observada auditadas: {sum(s.completed_tasks for s in report.specs_progress)} completadas validas")
+        _print_preparation_warnings(report.warnings)
         raise typer.Exit(code=0)
     else:
         console.print("=== COMPASS_CHECK_FAILED ===")
         console.print(f"Se encontraron {len(report.issues)} problemas en el proyecto:")
         for issue in report.issues:
             console.print(f"[{issue.code}] {issue.path}: {issue.message}")
+        _print_preparation_warnings(report.warnings)
         raise typer.Exit(code=1)
 
 

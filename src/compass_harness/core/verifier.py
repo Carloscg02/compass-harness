@@ -1,6 +1,7 @@
 """Motor de auditoria y verificacion del arnes de ingenieria (Compass Verifier)."""
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import re
 from typing import Optional
@@ -43,6 +44,11 @@ OPS_SECRET_ASSIGN_PATTERN = re.compile(
 OPS_PRIVATE_PATH_PATTERN = re.compile(
     r"(?:/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|C:\\Users\\[A-Za-z0-9._-]+\\)"
 )
+PREPARATION_DECLARATIONS: tuple[tuple[str, str, str], ...] = (
+    ("test_command", "Unit & Integration Tests", "tests"),
+    ("lint_command", "Static / Lint Gate", "lint"),
+    ("e2e_command", "E2E / Browser UI Tests", "navegador"),
+)
 
 
 @dataclass(frozen=True)
@@ -82,6 +88,7 @@ class HarnessReport:
     has_design_contract: bool = False
     has_agent_eyes: bool = False
     has_operations_context: bool = False
+    warnings: tuple[CheckIssue, ...] = ()
 
     @property
     def passed(self) -> bool:
@@ -231,6 +238,118 @@ def _iter_non_fenced_lines(content: str) -> list[str]:
             continue
         result.append(line)
     return result
+
+
+_ARCH = "docs/brain/architecture.md"
+_CONFIG = ".compass/config.json"
+_NPM = re.compile(r"npm(?: --prefix ([\w./-]+))? (?:test|run ([\w.:-]+))")
+
+
+def _read_local(root: Path, name: str, warnings: list[CheckIssue]) -> Optional[str]:
+    """Fuentes opcionales. No seguir enlaces externos ni leer dispositivos."""
+    try:
+        path = (root / name).resolve()
+        if not path.is_relative_to(root) or not path.exists():
+            return None
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+    except (OSError, RuntimeError, ValueError):
+        pass
+    warnings.append(CheckIssue("INVALID_PREPARATION_DATA", name, "No se pudo leer el archivo."))
+    return None
+
+
+def _read_json(root: Path, name: str, warnings: list[CheckIssue]) -> Optional[dict]:
+    text = _read_local(root, name, warnings)
+    if text is None:
+        return None
+    try:
+        data = json.loads(text)
+        if isinstance(data, dict):
+            return data
+    except (ValueError, RecursionError):
+        pass
+    warnings.append(CheckIssue("INVALID_PREPARATION_DATA", name, "Revisa el objeto JSON."))
+    return None
+
+
+def _check_npm(root: Path, value: str, scope: str, warnings: list[CheckIssue]) -> None:
+    """Solo formas literales sencillas. No expandir variables ni evaluar shell."""
+    parts = value.split(" && ")
+    directory = "."
+    change = re.fullmatch(r"cd ([\w./-]+)", parts[0])
+    if change:
+        directory = change[1]
+        parts = parts[1:]
+    for part in parts:
+        match = _NPM.fullmatch(part)
+        if not match:
+            # Unknown shell fragments may change the working directory.
+            break
+        folder = Path(directory) / (match[1] or ".")
+        if folder.is_absolute() or ".." in folder.parts:
+            warnings.append(CheckIssue("NPM_PATH_UNCHECKED", _ARCH, "Revisa la ruta npm de " + scope))
+            continue
+        name = str(folder / "package.json")
+        before = len(warnings)
+        data = _read_json(root, name, warnings)
+        if data is None:
+            if len(warnings) == before:
+                warnings.append(CheckIssue("NPM_MANIFEST_MISSING", name, "Falta el manifiesto local para " + scope))
+            continue
+        scripts = data.get("scripts")
+        script = scripts.get(match[2] or "test") if isinstance(scripts, dict) else None
+        if not isinstance(script, str) or not script.strip():
+            warnings.append(CheckIssue("NPM_SCRIPT_MISSING", name, "Revisa el script npm de " + scope))
+
+
+def _preparation(root: Path) -> tuple[bool, list[CheckIssue]]:
+    """Contrasta las declaraciones sin atribuirles evidencia de ejecución."""
+    warnings: list[CheckIssue] = []
+    arch = _read_local(root, _ARCH, warnings) or ""
+    config = _read_json(root, _CONFIG, warnings) or {}
+    commands: dict[str, str] = {}
+    labels = {label.lower(): (key, scope) for key, label, scope in PREPARATION_DECLARATIONS}
+    pattern = re.compile(
+        r"^\s*(?:[-*]\s+)?(?:\*\*|__)?(Unit & Integration Tests|Static / Lint Gate|"
+        r"E2E / Browser UI Tests|Frontend Unit|Frontend Static|Extra Check)[^:]*:"
+        r"(?:\*\*|__)?\s*(?:`([^`\n]+)`|([^`\n]+)$)", re.I
+    )
+    for line in _iter_non_fenced_lines(arch):
+        match = pattern.match(line)
+        if not match:
+            continue
+        label, value = match[1].lower(), (match[2] or match[3]).strip()
+        if not value.strip("*_ "):
+            continue
+        key, scope = labels.get(label, ("", label))
+        if key:
+            commands[key] = value
+        _check_npm(root, value, scope, warnings)
+
+    for key, _, scope in PREPARATION_DECLARATIONS:
+        if key not in config:
+            continue
+        saved = config[key]
+        if not isinstance(saved, str) or not saved.strip():
+            warnings.append(CheckIssue("INVALID_PREPARATION_DATA", _CONFIG, "Revisa el valor de " + scope))
+        elif key in commands and saved.strip() != commands[key]:
+            if saved.strip().upper() == commands[key].upper() == "N/A":
+                continue
+            warnings.append(CheckIssue("COMMAND_DRIFT", _ARCH, f"El comando de {scope} difiere de {_CONFIG}."))
+
+    if (root / "package.json").is_file() and (
+        commands.get("test_command") == "pytest" or commands.get("lint_command") == "ruff check"
+    ):
+        from .inspector import inspect_project
+
+        if "python" not in inspect_project(root).detected_stacks and not any(
+            (root / "backend" / name).is_file()
+            for name in ("pyproject.toml", "requirements.txt", "setup.py")
+        ):
+            warnings.append(CheckIssue("CHECK_STACK_MISMATCH", _ARCH,
+                                       "Proyecto Node sin señales de Python. Revisa pytest y Ruff."))
+    return commands.get("e2e_command", "N/A").upper() != "N/A", warnings
 
 
 def _extract_markdown_links_outside_fences(content: str) -> list[str]:
@@ -492,16 +611,7 @@ def verify_harness(root: Path) -> HarnessReport:
                 )
             )
 
-    arch_file = root_path / "docs/brain/architecture.md"
-    has_agent_eyes = False
-    if arch_file.is_file():
-        arch_text = arch_file.read_text(encoding="utf-8")
-        for line in arch_text.splitlines():
-            if "E2E / Browser UI Tests" in line and ":" in line:
-                cmd_val = line.split(":", 1)[1].strip(" `\t")
-                if cmd_val and cmd_val.upper() != "N/A":
-                    has_agent_eyes = True
-                break
+    has_agent_eyes, warnings = _preparation(root_path)
 
     # 3. Aislamiento O(1) de decisiones tecnicas en docs/brain/index.md
     index_file = root_path / "docs/brain/index.md"
@@ -635,4 +745,5 @@ def verify_harness(root: Path) -> HarnessReport:
         has_design_contract=has_design_contract,
         has_agent_eyes=has_agent_eyes,
         has_operations_context=has_operations_context,
+        warnings=tuple(warnings),
     )

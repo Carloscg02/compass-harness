@@ -1,0 +1,1 @@
+CLI / Core, ADR 0001 y 0002. Comprobación local en el verificador con avisos separados de issues. Sin cambiar las plantillas ni la configuración de proyectos. Probar verify_harness y CLI sobre repositorios temporales. Auditoría independiente y consolidación por Codex.

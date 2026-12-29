@@ -37,3 +37,16 @@ Auditar de manera determinista (100 % offline, sin red, sin Docker ni llamadas L
 - **Nivel CLI**:
   - `compass status [--path <dir>]` (`COMPASS_STATUS`, código de salida `0`).
   - `compass check [--path <dir>]` (`COMPASS_CHECK_PASSED` con código `0`, o `COMPASS_CHECK_FAILED` con código `1`).
+
+## Preparación antes de delegar
+
+[Spec 11](../../../specs/11-preparacion/spec.md) · [Pruebas](../../../tests/test_preparation.py)
+
+Usar `compass check --path RUTA` con el CLI actualizado. Los avisos de `verify_harness(...).warnings` son independientes de los errores documentales. No alteran el código de salida. No hay que ejecutar `compass update` para verlos. No se ejecutan scripts ni se instala nada.
+
+- **COMMAND_DRIFT**. Contrastar tests, lint o navegador de .compass/config.json con los declarados en docs/brain/architecture.md. Si uno declara N/A y el otro Playwright, decidir cuál refleja el proyecto antes de regenerar instrucciones.
+- **NPM_MANIFEST_MISSING**, **NPM_SCRIPT_MISSING**, **NPM_PATH_UNCHECKED**. Revisar el manifiesto y scripts del directorio indicado. Se comprueban formas simples de npm test, npm run, npm --prefix relativo y cd inicial. No se interpreta shell general. Un monorepo puede requerir inspección manual.
+- **CHECK_STACK_MISMATCH**. Revisar los valores Python heredados en proyectos Node. Es una heurística. No se obliga a usar una tecnología.
+- **INVALID_PREPARATION_DATA**. Revisar si la fuente indicada se puede leer y tiene el formato esperado.
+
+La ausencia de un aviso no demuestra que estén instalados los binarios, que se haya ejecutado la prueba ni que el plan del operador coincida con la documentación. En Factory 81, contrastar con `factory config --repo RUTA --checks` y después con los resultados reales de verificación.
