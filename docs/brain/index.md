@@ -4,6 +4,16 @@
 
 ---
 
+## Para qué sirve junto a Factory
+
+Harness debería conseguir que cualquier repositorio sea progresivamente más fácil de desarrollar correctamente por una IA. Factory debería ser capaz de aprovechar ese entorno para producir software autónomamente.
+
+La [pirámide de Lauren Tan, de SpaceX](https://ai.engineer/talks/O_zcc6Xl12g-all-code-is-slop-except-mine) ordena las inversiones. Primero la base de código y las APIs, después el análisis estático, la verificación formal o en ejecución, las instrucciones escritas y la revisión humana. Una decisión de arquitectura puede convertirse en una restricción que se comprueba al editar y de nuevo al verificar.
+
+Harness funciona sin Factory. La meta es que los proyectos compatibles puedan adoptar [controles de arquitectura reproducibles](modules/verification-check.md#análisis-estático-reutilizable). El primer ensayo usa Ruff en Python. Cada proyecto define sus dependencias permitidas y Factory integra los avisos de cada proveedor.
+
+[Estado actual](handoff.md) · [Cómo comprobar un proyecto](modules/verification-check.md#preparación-antes-de-delegar) · [Plan de Factory](https://github.com/Carloscg02/compass-factory/blob/master/docs/brain/ejecucion-bloques-3-4.md)
+
 ## 1. Identidad del Proyecto
 - **Nombre del Paquete / Repo**: `compass-harness` (Comando CLI: `compass`)
 - **Qué es**: Meta-Harness Agnóstico y Educativo en Python con memoria persistente, flujo SDD, TDD estricto, delegación en subagentes y Modo Mentor bajo demanda (`GUIDE.md`).

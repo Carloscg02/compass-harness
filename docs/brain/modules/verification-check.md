@@ -50,3 +50,15 @@ Usar `compass check --path RUTA` con el CLI actualizado. Los avisos de `verify_h
 - **INVALID_PREPARATION_DATA**. Revisar si la fuente indicada se puede leer y tiene el formato esperado.
 
 La ausencia de un aviso no demuestra que estén instalados los binarios, que se haya ejecutado la prueba ni que el plan del operador coincida con la documentación. En Factory 81, contrastar con `factory config --repo RUTA --checks` y después con los resultados reales de verificación.
+
+## Análisis estático reutilizable
+
+Una convención como «el dominio depende de puertos» se puede expresar en el código y comprobar con el linter del proyecto. La meta es poder trasladar el método a otros repositorios, aunque cambien el lenguaje, las capas y las herramientas.
+
+- **Hoy, Harness 11** compara los comandos declarados. `compass check` no instala Ruff, no activa reglas hexagonales ni demuestra que se haya ejecutado el lint.
+- **El producto** elige la frontera, las rutas y las reglas versionadas. En Factory, prohibir un import de adaptadores desde el dominio es un ejemplo. En el propio Harness la frontera relevante sería que la lógica de dominio no dependiera de la CLI.
+- **Factory** puede devolver un diagnóstico al constructor tras una edición compatible. Verify ejecuta el comando del proyecto independientemente del aviso. Un resultado limpio solo acredita las reglas activas y los archivos cubiertos.
+
+**Prueba previa a compartir una configuración.** Conservar un ejemplo permitido, otro prohibido y otro fuera del ámbito. Comprobar el resultado del linter con la regla apagada y encendida, inspeccionar qué recibe el modelo y repetir el comando final dejando el defecto presente. Al corregirlo debe pasar. Registrar versión de la herramienta, configuración, archivos cubiertos y límites de la prueba.
+
+**Estado observado.** Factory `75e76d1` usaba Ruff general. Su ensayo aislado de TID251 funcionó con un modelo simulado. Falta validar la adopción en el producto y repetir el patrón en un segundo repositorio compatible antes de proponer una plantilla optativa. El estado operativo se mantiene en el [relevo de Factory](https://github.com/Carloscg02/compass-factory/blob/master/docs/brain/handoff.md).
