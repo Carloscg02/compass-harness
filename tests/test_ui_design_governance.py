@@ -336,7 +336,101 @@ def test_web_direction_reaches_the_skill_and_sdd_without_filling_the_router() ->
     assert "docs/brain/design.md" not in bundle
 
 
+def test_visual_check_requires_real_capture_and_separates_dom_checks_in_three_assets() -> None:
+    from compass_harness.core.renderer import ProjectConfig, render_project_bundle
+
+    config = ProjectConfig("estudio", "Publicar un catálogo", "html")
+    bundle = render_project_bundle(config)
+    router = bundle["AGENTS.md"]
+    workflow = bundle[".compass/skills/sdd-workflow/SKILL.md"]
+    skill = bundle[".compass/skills/ui-design/SKILL.md"]
+
+    for content in (router, workflow, skill):
+        assert "visual-check" in content
+        assert "captura real" in content.lower()
+        assert "FTD" in content and "SDD" in content and "ODD" in content
+        assert "1–2" in content or "1-2" in content or "1 o 2" in content
+        assert "DOM" in content and ("píxel" in content.lower() or "pixel" in content.lower())
+        assert "ariaSnapshot" in content
+        assert "scrollWidth" in content and "clientWidth" in content
+        assert "tokens" in content.lower()
+        assert "consola" in content.lower()
+        assert "por sí solas" in content.lower() or "por si solas" in content.lower()
+        assert "vista" in content.lower()
+        assert "viewport" in content.lower()
+        assert "acción" in content.lower() or "accion" in content.lower()
+        assert "resultado" in content.lower()
+        assert "Prueba Observada" in content
+        assert "pendiente" in content.lower()
+        assert "contexto" in content.lower()
+
+    assert "portátil" in workflow.lower() or "portatil" in workflow.lower()
+    assert "VPS" in workflow and "T3" in workflow and "Factory" in workflow
+
+    # Las imágenes selectivas se inspeccionan y se muestran al usuario en la entrega.
+    for content in (router, workflow, skill):
+        low = content.lower()
+        assert "inspecc" in low
+        assert "muestra" in low or "mostrar" in low or "enseñar" in low or "mostradas" in low
+        assert "entrega" in low
+    # El ahorro de contexto no desaconseja las capturas selectivas.
+    for content in (router, workflow, skill):
+        low = content.lower()
+        assert "masiv" in low or "gigante" in low
+        assert "no desaconseja" in low or "sin desaconsejar" in low or "no las desaconseja" in low
+
+
+def test_ui_design_5_3_uses_one_gitignored_temp_folder_and_optional_factory_staging() -> None:
+    from compass_harness.core.renderer import ProjectConfig, render_project_bundle
+
+    bundle = render_project_bundle(ProjectConfig("estudio", "Publicar un catálogo", "html"))
+    skill = bundle[".compass/skills/ui-design/SKILL.md"]
+    policy = skill.split("### 5.3")[-1]
+    low = policy.lower()
+
+    assert "test-results/visual/" in policy
+    assert "una única carpeta temporal local" in low or "única carpeta temporal" in low
+    assert "ignorada por git" in low
+    assert "limpia" in low or "vacía" in low or "vacia" in low
+    assert "antes de escribir" in low or "inicio de cada lote" in low or "inicio del lote" in low
+    assert "sin historial" in low and "carpetas por tarea" in low
+    assert "git check-ignore" in policy
+    assert "nunca" in low and ("directorio padre" in low or "staging" in low)
+    assert "ningún comando de harness" in low or "ningun comando de harness" in low
+    assert "Sin `COMPASS_ARTIFACTS_DIR`" in policy
+    assert "captura local" in low
+    assert "copia" in low and "staging de factory" in low
+    assert "datos privados" in low and "credenciales" in low
+    assert ("antes/después" in low or "antes/despues" in low) and "bajo demanda" in low
+    assert "refactors" in low and "ux" in low
+    assert "misma escena" in low and "viewport" in low
+    assert "destinos temporales separados" in low
+    assert "antes.png" in policy and "despues.png" in policy
+    assert "sin limpiar entre ambas" in low
+    assert "revisión visual" in low
+
+
+def test_sdd_workflow_recommends_visual_check_capture_objective_compatibly() -> None:
+    from compass_harness.core.renderer import ProjectConfig, render_project_bundle
+
+    bundle = render_project_bundle(ProjectConfig("estudio", "Publicar un catálogo", "html"))
+    assert len(bundle) == 13
+    workflow = bundle[".compass/skills/sdd-workflow/SKILL.md"]
+
+    assert "objetivo" in workflow.lower()
+    assert "capture:<slug>" in workflow
+    assert "capture:<slug-a>,capture:<slug-b>" in workflow
+    assert "capture:carrito-movil,capture:carrito-escritorio" in workflow
+    assert "[a-z0-9][a-z0-9-]{0,63}" in workflow
+    assert ".spec.ts" in workflow
+    assert "históricos" in workflow or "historicos" in workflow
+    assert "validaciones bloqueantes" in workflow.lower()
+
+
 def test_update_restores_web_guidance_without_replacing_brand(tmp_path: Path) -> None:
+    import hashlib
+    import json
+
     from compass_harness.core.installer import apply_installation
     from compass_harness.core.renderer import ProjectConfig
     from compass_harness.core.updater import apply_update
@@ -349,7 +443,12 @@ def test_update_restores_web_guidance_without_replacing_brand(tmp_path: Path) ->
     path = ".compass/skills/ui-design/SKILL.md"
     installed = (tmp_path / path).read_bytes()
     assert "Dirección web" in installed.decode()
-    (tmp_path / path).write_text("# Versión anterior\n", encoding="utf-8")
+    old_version = "# Versión anterior\n"
+    (tmp_path / path).write_text(old_version, encoding="utf-8")
+    config_path = tmp_path / ".compass" / "config.json"
+    data = json.loads(config_path.read_text(encoding="utf-8"))
+    data["managed_file_hashes"][path] = hashlib.sha256(old_version.encode("utf-8")).hexdigest()
+    config_path.write_text(json.dumps(data), encoding="utf-8")
     design = tmp_path / "docs/brain/design.md"
     original = "## Design Tokens\nArcilla\n## Typography\nSerif\n".encode()
     design.write_bytes(original)

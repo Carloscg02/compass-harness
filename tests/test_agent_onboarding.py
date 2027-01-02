@@ -114,6 +114,163 @@ def test_apply_installation_overwrite_protection_and_force(tmp_path: Path) -> No
     assert "demo-project" in agents_file.read_text(encoding="utf-8")
 
 
+def test_plan_and_apply_installation_never_follow_external_or_broken_symlinks(
+    tmp_path: Path,
+) -> None:
+    outside_existing = tmp_path.parent / f"{tmp_path.name}-outside-agents.md"
+    outside_existing.write_text("# EXTERNAL_AGENTS\n", encoding="utf-8")
+    outside_missing = tmp_path.parent / f"{tmp_path.name}-outside-claude.md"
+    assert not outside_missing.exists()
+    (tmp_path / "AGENTS.md").symlink_to(outside_existing)
+    (tmp_path / "CLAUDE.md").symlink_to(outside_missing)
+    config = ProjectConfig(
+        project_name="install-symlink",
+        project_goal="No seguir symlinks al instalar",
+        tech_stack="python",
+        target_assistants=("antigravity", "claude"),
+    )
+
+    plan = plan_installation(tmp_path, config)
+    assert "AGENTS.md" in plan.existing_conflicts
+    assert "CLAUDE.md" in plan.existing_conflicts
+    assert "AGENTS.md" not in plan.files_to_create
+    assert "CLAUDE.md" not in plan.files_to_create
+
+    for force in (False, True):
+        result = apply_installation(tmp_path, config, force=force)
+        assert "AGENTS.md" not in result.written_files
+        assert "CLAUDE.md" not in result.written_files
+        assert outside_existing.read_text(encoding="utf-8") == "# EXTERNAL_AGENTS\n"
+        assert not outside_missing.exists()
+        assert (tmp_path / "AGENTS.md").is_symlink()
+        assert (tmp_path / "CLAUDE.md").is_symlink()
+
+
+def test_apply_installation_persists_managed_hashes_for_clean_non_default_install(tmp_path: Path) -> None:
+    import hashlib
+    import json
+
+    from compass_harness.core.renderer import render_project_bundle
+
+    config = ProjectConfig(
+        project_name="hash-demo",
+        project_goal="Guardar huellas reales",
+        tech_stack="typescript",
+        domain="Diseno editorial",
+        architecture_style="layered",
+        target_assistants=("claude", "cursor"),
+        test_command="npm test",
+        lint_command="npm run lint",
+        e2e_command="npx playwright test",
+    )
+
+    result = apply_installation(tmp_path, config)
+
+    config_path = tmp_path / ".compass" / "config.json"
+    assert config_path.is_file()
+    assert "AGENTS.md" in result.written_files
+    assert "CLAUDE.md" in result.written_files
+    data = json.loads(config_path.read_text(encoding="utf-8"))
+    assert data["project_name"] == "hash-demo"
+    assert data["e2e_command"] == "npx playwright test"
+
+    hashes = data["managed_file_hashes"]
+    bundle = render_project_bundle(config)
+    expected_paths = {
+        "AGENTS.md",
+        ".compass/skills/tdd/SKILL.md",
+        ".compass/skills/project-architect/SKILL.md",
+        ".compass/skills/sdd-workflow/SKILL.md",
+        ".compass/skills/mentor-guide/SKILL.md",
+        ".compass/skills/ui-design/SKILL.md",
+    }
+    assert set(hashes) == expected_paths
+    for path in expected_paths:
+        expected = hashlib.sha256(bundle[path].encode("utf-8")).hexdigest()
+        assert hashes[path] == expected
+    assert "CLAUDE.md" not in hashes
+    assert ".compass/skills/tdd/tests.md" not in hashes
+    assert ".compass/skills/tdd/mocking.md" not in hashes
+    assert all("docs/brain" not in path and not path.startswith("specs/") and not path.startswith("guides/") for path in hashes)
+
+
+def test_plan_installation_does_not_write_config_or_hashes(tmp_path: Path) -> None:
+    config = ProjectConfig("preview-hashes", "No mutar", "python")
+    plan = plan_installation(tmp_path, config)
+    assert len(plan.files_to_create) == 13
+    assert not (tmp_path / ".compass").exists()
+
+
+def test_apply_installation_skips_custom_conflict_without_recording_it(tmp_path: Path) -> None:
+    import json
+
+    custom_agents = "# Custom AGENTS content\n"
+    (tmp_path / "AGENTS.md").write_text(custom_agents, encoding="utf-8")
+    config = ProjectConfig("conflict-hashes", "Conservar conflicto", "python")
+
+    result = apply_installation(tmp_path, config, force=False)
+
+    assert "AGENTS.md" in result.skipped_files
+    assert (tmp_path / "AGENTS.md").read_text(encoding="utf-8") == custom_agents
+    data = json.loads((tmp_path / ".compass" / "config.json").read_text(encoding="utf-8"))
+    assert "AGENTS.md" not in data["managed_file_hashes"]
+    assert len(data["managed_file_hashes"]) == 5
+
+
+def test_apply_installation_adopts_identical_skipped_template_without_rewriting(tmp_path: Path) -> None:
+    import hashlib
+    import json
+
+    from compass_harness.core.renderer import render_project_bundle
+
+    config = ProjectConfig("identical-hashes", "Adoptar identicos", "python")
+    bundle = render_project_bundle(config)
+    agents_file = tmp_path / "AGENTS.md"
+    agents_file.write_text(bundle["AGENTS.md"], encoding="utf-8")
+
+    result = apply_installation(tmp_path, config, force=False)
+
+    assert "AGENTS.md" in result.skipped_files
+    assert "AGENTS.md" not in result.written_files
+    assert agents_file.read_text(encoding="utf-8") == bundle["AGENTS.md"]
+    data = json.loads((tmp_path / ".compass" / "config.json").read_text(encoding="utf-8"))
+    assert data["managed_file_hashes"]["AGENTS.md"] == hashlib.sha256(
+        bundle["AGENTS.md"].encode("utf-8")
+    ).hexdigest()
+
+
+def test_apply_installation_second_pass_writes_nothing_and_recreates_no_links(tmp_path: Path) -> None:
+    import os
+
+    config = ProjectConfig(
+        project_name="idempotent-install",
+        project_goal="Segunda pasada silenciosa",
+        tech_stack="python",
+        target_assistants=("antigravity", "claude"),
+    )
+    first = apply_installation(tmp_path, config)
+    assert first.written_files
+    config_bytes = (tmp_path / ".compass" / "config.json").read_bytes()
+    symlinks = [p for p in tmp_path.rglob("*") if p.is_symlink()]
+    before = {
+        p.relative_to(tmp_path).as_posix(): (os.readlink(p), p.lstat().st_ino)
+        for p in symlinks
+    }
+
+    second = apply_installation(tmp_path, config)
+
+    assert second.written_files == ()
+    assert second.skipped_files
+    assert second.created_symlinks == ()
+    assert second.config_saved is False
+    assert (tmp_path / ".compass" / "config.json").read_bytes() == config_bytes
+    after = {
+        p.relative_to(tmp_path).as_posix(): (os.readlink(p), p.lstat().st_ino)
+        for p in symlinks
+    }
+    assert after == before
+
+
 def test_cli_init_phase_1_greenfield_and_brownfield(tmp_path: Path) -> None:
     from typer.testing import CliRunner
     from compass_harness.cli import app

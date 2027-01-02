@@ -6,6 +6,19 @@ from pathlib import Path
 import re
 from typing import Optional
 
+from compass_harness.core.config_state import (
+    LocalFileStatus,
+    TemplateStatus,
+    classify_managed_files,
+    extract_project_config,
+    inspect_local_file,
+    load_managed_hashes,
+    project_config_from_dict,
+    read_config_dict,
+    read_local_text,
+)
+from compass_harness.core.renderer import render_project_bundle
+
 REQUIRED_BRAIN_FILES: tuple[str, ...] = (
     "AGENTS.md",
     "docs/brain/index.md",
@@ -303,6 +316,59 @@ def _check_npm(root: Path, value: str, scope: str, warnings: list[CheckIssue]) -
             warnings.append(CheckIssue("NPM_SCRIPT_MISSING", name, "Revisa el script npm de " + scope))
 
 
+def _template_drift_warnings(root: Path, is_installed: bool) -> list[CheckIssue]:
+    """Emite como maximo un aviso de deriva por ruta gestionada presente."""
+    if not is_installed:
+        return []
+    config_data, config_status = read_config_dict(root)
+    uses_fallback = (
+        config_status != "ok"
+        or config_data is None
+        or project_config_from_dict(config_data) is None
+    )
+    if uses_fallback:
+        arch_path = root / "docs" / "brain" / "architecture.md"
+        arch_status, _ = inspect_local_file(root, "docs/brain/architecture.md")
+        if (arch_path.exists() or arch_path.is_symlink()) and arch_status is not LocalFileStatus.OK:
+            return []
+    try:
+        config = extract_project_config(root)
+        bundle = render_project_bundle(config)
+    except (FileNotFoundError, OSError, RuntimeError, TypeError, ValueError):
+        return []
+    managed_hashes = load_managed_hashes(root)
+    messages = {
+        TemplateStatus.OUTDATED: (
+            "Plantilla desactualizada respecto al render actual. "
+            "Recomendacion: ejecuta `compass update` para actualizarla."
+        ),
+        TemplateStatus.CUSTOMIZED: (
+            "Contenido local personalizado; se conserva sin sobrescribir. "
+            "Usa `compass update --apply --force` solo si quieres reemplazarlo."
+        ),
+        TemplateStatus.TRACKING_MISSING: (
+            "Contenido distinto del render actual sin huella valida. "
+            "Recomendacion: ejecuta `compass update --preview` para revisar el plan."
+        ),
+    }
+    codes = {
+        TemplateStatus.OUTDATED: "TEMPLATE_OUTDATED",
+        TemplateStatus.CUSTOMIZED: "TEMPLATE_CUSTOMIZED",
+        TemplateStatus.TRACKING_MISSING: "TEMPLATE_TRACKING_MISSING",
+    }
+    warnings: list[CheckIssue] = []
+    for item in classify_managed_files(root, bundle, managed_hashes):
+        if item.status in messages:
+            warnings.append(
+                CheckIssue(
+                    code=codes[item.status],
+                    path=item.path,
+                    message=messages[item.status],
+                )
+            )
+    return warnings
+
+
 def _preparation(root: Path) -> tuple[bool, list[CheckIssue]]:
     """Contrasta las declaraciones sin atribuirles evidencia de ejecución."""
     warnings: list[CheckIssue] = []
@@ -563,7 +629,8 @@ def verify_harness(root: Path) -> HarnessReport:
     # 2. Presupuesto de contexto
     agents_file = root_path / "AGENTS.md"
     if agents_file.is_file():
-        agents_lines = agents_file.read_text(encoding="utf-8").splitlines()
+        agents_text = read_local_text(root_path, "AGENTS.md")
+        agents_lines = agents_text.splitlines() if agents_text is not None else []
         if len(agents_lines) > AGENTS_MAX_LINES:
             issues.append(
                 CheckIssue(
@@ -612,6 +679,7 @@ def verify_harness(root: Path) -> HarnessReport:
             )
 
     has_agent_eyes, warnings = _preparation(root_path)
+    warnings.extend(_template_drift_warnings(root_path, is_installed))
 
     # 3. Aislamiento O(1) de decisiones tecnicas en docs/brain/index.md
     index_file = root_path / "docs/brain/index.md"

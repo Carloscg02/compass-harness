@@ -33,7 +33,25 @@ def initialized_project(tmp_path: Path) -> Path:
 def _write_config(root: Path, data: object) -> None:
     compass_dir = root / ".compass"
     compass_dir.mkdir(parents=True, exist_ok=True)
-    (compass_dir / "config.json").write_text(json.dumps(data), encoding="utf-8")
+    config_path = compass_dir / "config.json"
+    if isinstance(data, dict) and config_path.is_file():
+        try:
+            existing = json.loads(config_path.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            existing = {}
+        if isinstance(existing, dict):
+            merged = dict(existing)
+            merged.update(data)
+            data = merged
+    config_path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _preparation_warnings(report):
+    return [
+        warning
+        for warning in report.warnings
+        if not warning.code.startswith("TEMPLATE_")
+    ]
 
 
 def _matching_config() -> dict[str, object]:
@@ -42,6 +60,16 @@ def _matching_config() -> dict[str, object]:
         "lint_command": "ruff check",
         "e2e_command": "N/A",
     }
+
+
+def _update_config_commands(root: Path, **commands: str) -> None:
+    """Actualiza solo comandos conservando los campos de instalacion."""
+    config_path = root / ".compass" / "config.json"
+    data: dict[str, object] = {}
+    if config_path.is_file():
+        data = json.loads(config_path.read_text(encoding="utf-8"))
+    data.update(commands)
+    _write_config(root, data)
 
 
 def test_verify_harness_warns_on_explicit_command_drift_without_echoing_values(
@@ -61,8 +89,9 @@ def test_verify_harness_warns_on_explicit_command_drift_without_echoing_values(
 
     assert report.passed is True
     assert report.issues == ()
-    assert len(report.warnings) == 3
-    assert all(warning.code == "COMMAND_DRIFT" for warning in report.warnings)
+    prep = _preparation_warnings(report)
+    assert len(prep) == 3
+    assert all(warning.code == "COMMAND_DRIFT" for warning in prep)
     messages = "\n".join(warning.message for warning in report.warnings)
     assert "json-test-secret-value" not in messages
     assert "json-lint-secret-value" not in messages
@@ -94,13 +123,16 @@ def test_verify_harness_accepts_na_declared_in_both_sources(initialized_project:
 
     report = verify_harness(initialized_project)
 
-    assert report.warnings == ()
+    assert _preparation_warnings(report) == []
     assert report.passed is True
 
 
 def test_preparation_warnings_are_optional_when_config_is_absent(initialized_project: Path) -> None:
     """Ausencia de .compass/config.json no genera aviso y la arquitectura se extrae igual."""
-    assert not (initialized_project / ".compass" / "config.json").exists()
+    config_file = initialized_project / ".compass" / "config.json"
+    if config_file.exists():
+        config_file.unlink()
+    assert not config_file.exists()
 
     assert verify_harness(initialized_project).warnings == ()
 
@@ -182,6 +214,8 @@ def test_preparation_warnings_filter_external_symlink_reads(
         encoding="utf-8",
     )
     config_path = initialized_project / ".compass" / "config.json"
+    if config_path.exists():
+        config_path.unlink()
     config_path.symlink_to(outside)
 
     report = verify_harness(initialized_project)
@@ -228,6 +262,7 @@ def test_cli_check_shows_warnings_even_when_previous_issues_fail(
 
 def test_npm_scripts_checked_locally_without_config_or_execution(initialized_project: Path) -> None:
     root = initialized_project
+    _update_config_commands(root, test_command="npm test")
     arch = root / "docs/brain/architecture.md"
     arch.write_text(
         "Unit & Integration Tests: `npm test`\n"
@@ -239,14 +274,14 @@ def test_npm_scripts_checked_locally_without_config_or_execution(initialized_pro
         (root / directory / "package.json").write_text('{"scripts":{"lint":"touch marker"}}')
     report = verify_harness(root)
     assert report.passed
-    assert sorted(w.code for w in report.warnings) == [
+    assert sorted(w.code for w in _preparation_warnings(report)) == [
         "NPM_MANIFEST_MISSING", "NPM_SCRIPT_MISSING", "NPM_SCRIPT_MISSING"
     ]
     for folder in [root, root / "web", root / "frontend"]:
         (folder / "package.json").write_text(json.dumps({
             "scripts": {s: "touch marker" for s in ("test", "lint", "types", "build")}
         }))
-    assert verify_harness(root).warnings == ()
+    assert _preparation_warnings(verify_harness(root)) == []
     assert not list(root.rglob("marker"))
 
 
@@ -287,7 +322,7 @@ def test_browser_annotations_preserve_agent_eyes_and_drift(initialized_project, 
     )
     report = verify_harness(initialized_project)
     assert report.has_agent_eyes
-    assert [w.code for w in report.warnings] == ["COMMAND_DRIFT", "COMMAND_DRIFT"]
+    assert [w.code for w in _preparation_warnings(report)] == ["COMMAND_DRIFT", "COMMAND_DRIFT"]
 
 
 @pytest.mark.parametrize("command", [
@@ -295,6 +330,7 @@ def test_browser_annotations_preserve_agent_eyes_and_drift(initialized_project, 
     "cd backend && pytest && cd ../frontend && npm run lint",
 ])
 def test_unknown_shell_context_cannot_imply_missing_manifest(initialized_project, command):
+    _update_config_commands(initialized_project, test_command=command)
     (initialized_project / "frontend").mkdir()
     (initialized_project / "frontend/package.json").write_text(
         '{"scripts":{"test":"vitest", "lint":"eslint"}}'
@@ -302,7 +338,7 @@ def test_unknown_shell_context_cannot_imply_missing_manifest(initialized_project
     (initialized_project / "docs/brain/architecture.md").write_text(
         f"Unit & Integration Tests: `{command}`"
     )
-    assert verify_harness(initialized_project).warnings == ()
+    assert _preparation_warnings(verify_harness(initialized_project)) == []
 
 
 @pytest.mark.parametrize("line", [

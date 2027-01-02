@@ -31,13 +31,38 @@ __all__ = ["app", "check", "init", "main", "status", "update", "version_callback
 console = Console()
 
 
-def _print_preparation_warnings(warnings: tuple[CheckIssue, ...]) -> None:
-    """Muestra avisos de preparacion sin alterar el resultado de la comprobacion."""
+PREPARATION_WARNING_CODES = frozenset(
+    {
+        "COMMAND_DRIFT",
+        "INVALID_PREPARATION_DATA",
+        "NPM_PATH_UNCHECKED",
+        "NPM_MANIFEST_MISSING",
+        "NPM_SCRIPT_MISSING",
+        "CHECK_STACK_MISMATCH",
+    }
+)
+
+
+def _print_warnings(warnings: tuple[CheckIssue, ...]) -> None:
+    """Muestra codigo, ruta y orientacion de cada aviso sin exponer valores."""
     if not warnings:
         return
-    console.print("Avisos de preparacion (no afectan al resultado):")
-    for warning in warnings:
-        console.print(f"[{warning.code}] {warning.path}: {warning.message}")
+    preparation = [w for w in warnings if w.code in PREPARATION_WARNING_CODES]
+    drift = [w for w in warnings if w.code not in PREPARATION_WARNING_CODES]
+    if preparation:
+        console.print("Avisos de preparacion (no afectan al resultado):")
+        for warning in preparation:
+            console.print(
+                f"[{warning.code}] {warning.path}: {warning.message}",
+                soft_wrap=True,
+            )
+    if drift:
+        console.print("Avisos de plantillas (no afectan al resultado):")
+        for warning in drift:
+            console.print(
+                f"[{warning.code}] {warning.path}: {warning.message}",
+                soft_wrap=True,
+            )
 
 
 def version_callback(value: bool) -> None:
@@ -255,6 +280,7 @@ def status(
     else:
         console.print("Progreso de Specs: Ninguna spec encontrada")
 
+    _print_warnings(report.warnings)
     raise typer.Exit(code=0)
 
 
@@ -280,14 +306,14 @@ def check(
         console.print("- Aislamiento O(1) de decisiones tecnicas respetado")
         console.print(f"- Enlaces simbolicos: {len(report.active_symlinks)} activos, 0 rotos")
         console.print(f"- Tareas con Prueba Observada auditadas: {sum(s.completed_tasks for s in report.specs_progress)} completadas validas")
-        _print_preparation_warnings(report.warnings)
+        _print_warnings(report.warnings)
         raise typer.Exit(code=0)
     else:
         console.print("=== COMPASS_CHECK_FAILED ===")
         console.print(f"Se encontraron {len(report.issues)} problemas en el proyecto:")
         for issue in report.issues:
-            console.print(f"[{issue.code}] {issue.path}: {issue.message}")
-        _print_preparation_warnings(report.warnings)
+            console.print(f"[{issue.code}] {issue.path}: {issue.message}", soft_wrap=True)
+        _print_warnings(report.warnings)
         raise typer.Exit(code=1)
 
 
@@ -340,14 +366,30 @@ def update(
 
     # Vista previa del plan de actualizacion
     if preview:
-        plan = plan_update(root, config)
+        plan = plan_update(root, config, force=force)
         console.print("=== COMPASS_UPDATE_PLAN ===")
         console.print(f"Proyecto: {config.project_name} ({root})")
         console.print(f"Stack: {config.tech_stack} | Arquitectura: {config.architecture_style}")
         console.print("")
-        console.print("Archivos de infraestructura a actualizar (Stateless):")
-        for f in plan.files_to_update:
-            console.print(f"  [UPDATE] {f}")
+        if plan.files_to_update:
+            console.print("Archivos de infraestructura a actualizar (Stateless):")
+            for f in plan.files_to_update:
+                console.print(f"  [UPDATE] {f}")
+        if plan.up_to_date_files:
+            console.print("")
+            console.print("Archivos identicos al dia (sin escritura):")
+            for f in plan.up_to_date_files:
+                console.print(f"  [SKIPPED] {f}")
+        if plan.files_to_adopt:
+            console.print("")
+            console.print("Archivos identicos que adoptaran seguimiento:")
+            for f in plan.files_to_adopt:
+                console.print(f"  [ADOPT] {f}")
+        if plan.preserved_conflicts:
+            console.print("")
+            console.print("Conflictos conservados (no se sobrescriben sin --force):")
+            for f in plan.preserved_conflicts:
+                console.print(f"  [CONFLICT] {f}")
         console.print("")
         console.print("Archivos protegidos (Memoria viva inmutable):")
         for f in plan.preserved_files:
@@ -356,9 +398,17 @@ def update(
         console.print("Enlaces simbolicos a verificar/reparar:")
         for s in plan.symlinks_to_repair:
             console.print(f"  [SYMLINK] {s.link_path} -> {s.target_path}")
+        if not plan.symlinks_to_repair:
+            console.print("  (Ninguno: los enlaces existentes ya son correctos)")
+        console.print("")
+        console.print(
+            "Alcance de --force (forzar): reemplaza conflictos y reescribe archivos gestionados; "
+            "nunca toca la memoria viva."
+        )
         console.print("")
         console.print("Siguiente paso sugerido:")
-        console.print(f'compass update --path "{root}" --apply')
+        force_suffix = " --force" if force else ""
+        console.print(f'compass update --path "{root}" --apply{force_suffix}')
         raise typer.Exit(code=0)
 
     # Aplicacion de la actualizacion
@@ -374,12 +424,23 @@ def update(
             console.print("Archivos omitidos por estar al dia:")
             for f in result.skipped_files:
                 console.print(f"  [SKIPPED] {f}")
+        if result.adopted_files:
+            console.print("Archivos identicos con seguimiento adoptado:")
+            for f in result.adopted_files:
+                console.print(f"  [ADOPT] {f}")
+        if result.preserved_conflicts:
+            console.print("Conflictos conservados (no sobrescritos sin --force):")
+            for f in result.preserved_conflicts:
+                console.print(f"  [CONFLICT] {f}")
         if result.repaired_symlinks:
-            console.print("Enlaces simbolicos verificados/reparados:")
+            console.print("Enlaces simbolicos reparados:")
             for s in result.repaired_symlinks:
                 console.print(f"  [SYMLINK] {s}")
         console.print(f"Archivos de memoria viva protegidos intactos: {len(result.preserved_files)} archivos")
-        console.print("Configuracion sincronizada en: .compass/config.json")
+        if result.config_saved:
+            console.print("Configuracion sincronizada en: .compass/config.json")
+        else:
+            console.print("Configuracion sin cambios en: .compass/config.json")
         console.print("")
         console.print("Resumen de salud del arnes (verify_harness):")
         report = verify_harness(root)
@@ -391,7 +452,8 @@ def update(
         else:
             console.print("  Estado general: ISSUES_FOUND")
             for issue in report.issues:
-                console.print(f"  [{issue.code}] {issue.path}: {issue.message}")
+                console.print(f"  [{issue.code}] {issue.path}: {issue.message}", soft_wrap=True)
+        _print_warnings(report.warnings)
         raise typer.Exit(code=0)
 
 
